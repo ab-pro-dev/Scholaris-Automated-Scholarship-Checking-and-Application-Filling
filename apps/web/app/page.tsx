@@ -18,7 +18,7 @@ const WORKFLOW_STEPS = [
     index: '02',
     title: 'Match Profile & Auto-Fill Forms',
     description:
-      'Upload transcripts and build your student profile once. Scholaris analyzes the portal’s questions, extracts OCR facts, drafts tailored responses, and pre-fills the form automatically.',
+      'Upload transcripts and build your applicant profile once. Scholaris analyzes the portal’s questions, extracts OCR facts, drafts tailored responses, and pre-fills the form automatically.',
     note: 'AI Auto-Fill Engine',
   },
   {
@@ -34,7 +34,7 @@ const SAFEGUARD_CELLS = [
   {
     code: 'GATE · 01',
     title: 'Mandatory Submission Lock',
-    body: 'Playwright automations extract portal fields and pre-fill your application draft, then halt cleanly before external submission until an explicit student approval timestamp is recorded.',
+    body: 'Playwright automations extract portal fields and pre-fill your application draft, then halt cleanly before external submission until an explicit applicant approval timestamp is recorded.',
   },
   {
     code: 'GATE · 02',
@@ -84,7 +84,7 @@ export default function HomePage() {
                     }}
                     className="wf-m3-cta inline-flex items-center gap-2 min-h-[44px] px-5 rounded-md text-sm font-bold hover:opacity-90 transition-opacity"
                   >
-                    Start Your Student Vault
+                    Start Your Application Vault
                     <ArrowRight className="w-4 h-4" aria-hidden="true" />
                   </Link>
                 </div>
@@ -184,7 +184,7 @@ export default function HomePage() {
                 Ready to let Scholaris verify and pre-fill your next scholarship?
               </h2>
               <p className="text-sm sm:text-base text-[var(--ink-2)] [text-wrap:pretty]">
-                Public link checks stay open without signing in. Create a free student account to build your reusable document vault, auto-fill verified portals, and sign applications with full control.
+                Public link checks stay open without signing in. Create a free account to build your reusable document vault, auto-fill verified portals, and sign applications with full control.
               </p>
             </div>
             <div className="flex flex-wrap gap-3 shrink-0">
@@ -197,7 +197,7 @@ export default function HomePage() {
                 }}
                 className="inline-flex items-center justify-center gap-2 min-h-[44px] px-6 rounded-md text-sm font-bold hover:opacity-90 transition-opacity duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                Create Student Account
+                Create Account
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
               <a

@@ -14,7 +14,7 @@ import {
 
 function getSafeRedirect(raw: string | null): string {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
-    return '/';
+    return '/dashboard';
   }
   return raw;
 }
@@ -91,7 +91,7 @@ function RegisterFormContent() {
     <div className="space-y-6">
       <div className="space-y-1">
         <h2 className="font-serif text-2xl font-bold text-[var(--ink)]">
-          Create your student account
+          Create your account
         </h2>
         <p className="text-xs sm:text-sm text-[var(--ink-muted)]">
           Start your reusable profile for AI scholarship auto-fill.
@@ -177,7 +177,7 @@ function RegisterFormContent() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="student@university.edu"
+            placeholder="you@example.com"
             style={{
               backgroundColor: 'var(--bg)',
               borderColor: 'var(--border)',
@@ -259,7 +259,7 @@ function RegisterFormContent() {
 export default function RegisterPage() {
   return (
     <AuthShell
-      eyebrow="Create Student Vault"
+      eyebrow="Create Application Vault"
       title="Set up your AI scholarship profile once."
       subtitle="Connect with Google or email to upload transcripts, match eligibility, and let Scholaris pre-fill verified applications."
     >

@@ -14,7 +14,7 @@ import {
 
 function getSafeRedirect(raw: string | null): string {
   if (!raw || !raw.startsWith('/') || raw.startsWith('//')) {
-    return '/';
+    return '/dashboard';
   }
   return raw;
 }
@@ -64,7 +64,7 @@ function LoginFormContent() {
           Sign in to Scholaris
         </h2>
         <p className="text-xs sm:text-sm text-[var(--ink-muted)]">
-          Access your student vault and AI application drafts.
+          Access your application vault and AI application drafts.
         </p>
       </div>
 
@@ -97,7 +97,7 @@ function LoginFormContent() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            placeholder="student@university.edu"
+            placeholder="you@example.com"
             style={{
               backgroundColor: 'var(--bg)',
               borderColor: 'var(--border)',
@@ -169,7 +169,7 @@ function LoginFormContent() {
           href="/register"
           className="font-semibold text-[var(--accent-ink)] hover:underline"
         >
-          Create a student account
+          Create an account
         </Link>
       </p>
     </div>
@@ -179,7 +179,7 @@ function LoginFormContent() {
 export default function LoginPage() {
   return (
     <AuthShell
-      eyebrow="Student Sign-In"
+      eyebrow="Applicant Sign-In"
       title="Return to your verified scholarship applications."
       subtitle="Sign in with Google or your email to manage transcripts, review AI-filled portal drafts, and authorize submissions."
     >

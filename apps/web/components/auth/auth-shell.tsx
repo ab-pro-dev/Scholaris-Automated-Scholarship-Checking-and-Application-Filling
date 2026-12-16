@@ -51,7 +51,7 @@ export function AuthShell({ eyebrow, title, subtitle, children }: AuthShellProps
             >
               <div className="flex items-center gap-2 text-xs font-mono font-semibold text-[var(--accent-ink)]">
                 <ShieldCheck className="w-4 h-4 shrink-0" aria-hidden="true" />
-                Consent-Locked Student Vault
+                Consent-Locked Application Vault
               </div>
               <ul className="space-y-1.5 text-xs sm:text-sm text-[var(--ink-2)] leading-relaxed">
                 <li>• Build your academic profile and OCR transcript vault once.</li>

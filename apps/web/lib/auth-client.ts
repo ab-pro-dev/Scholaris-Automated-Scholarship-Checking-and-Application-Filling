@@ -21,6 +21,8 @@ export interface AuthSessionPayload {
     firstName: string;
     lastName: string;
     fullName: string;
+    nationality?: string;
+    residenceCountry?: string;
   } | null;
   tokens: AuthTokensResponse;
 }
@@ -88,9 +90,130 @@ export function saveAuthSession(session: AuthSessionPayload): void {
   );
 }
 
+export interface StoredAuthUser {
+  user: AuthUserSummary;
+  profile: AuthSessionPayload['profile'];
+}
+
+export interface DashboardApplicationItem {
+  id: string;
+  status: string;
+  completionPercentage?: number;
+  unresolvedMissingCount?: number;
+  updatedAt: string;
+  scholarship?: {
+    id: string;
+    title: string;
+    provider?: string | null;
+    deadline?: string | null;
+    verificationStatus?: string | null;
+  };
+}
+
+export function getStoredAccessToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(ACCESS_TOKEN_KEY);
+}
+
+export function getStoredUser(): StoredAuthUser | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(USER_KEY);
+    if (!raw) return null;
+    return JSON.parse(raw) as StoredAuthUser;
+  } catch {
+    return null;
+  }
+}
+
 export function clearAuthSession(): void {
   if (typeof window === 'undefined') return;
   localStorage.removeItem(ACCESS_TOKEN_KEY);
   localStorage.removeItem(REFRESH_TOKEN_KEY);
   localStorage.removeItem(USER_KEY);
+}
+
+async function refreshAccessToken(): Promise<string | null> {
+  if (typeof window === 'undefined') return null;
+  const refreshToken = localStorage.getItem(REFRESH_TOKEN_KEY);
+  if (!refreshToken) return null;
+
+  try {
+    const res = await fetch(`${API_BASE_URL}/api/v1/auth/refresh`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ refreshToken }),
+    });
+    const payload = (await res.json().catch(() => null)) as ApiEnvelope<{
+      accessToken: string;
+    }> | null;
+    if (!res.ok || !payload?.success || !payload.data?.accessToken) {
+      clearAuthSession();
+      return null;
+    }
+    localStorage.setItem(ACCESS_TOKEN_KEY, payload.data.accessToken);
+    return payload.data.accessToken;
+  } catch {
+    return null;
+  }
+}
+
+export async function authenticatedFetch<T>(
+  path: string,
+  init: RequestInit = {}
+): Promise<T> {
+  let token = getStoredAccessToken();
+  if (!token) {
+    token = await refreshAccessToken();
+  }
+  if (!token) {
+    throw new Error('UNAUTHORIZED');
+  }
+
+  const perform = (bearer: string) =>
+    fetch(`${API_BASE_URL}${path}`, {
+      ...init,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(init.headers || {}),
+        Authorization: `Bearer ${bearer}`,
+      },
+    });
+
+  let res = await perform(token);
+  if (res.status === 401) {
+    const renewed = await refreshAccessToken();
+    if (!renewed) {
+      clearAuthSession();
+      throw new Error('UNAUTHORIZED');
+    }
+    res = await perform(renewed);
+  }
+
+  const payload = (await res.json().catch(() => null)) as ApiEnvelope<T> | null;
+  if (res.status === 401) {
+    clearAuthSession();
+    throw new Error('UNAUTHORIZED');
+  }
+  if (!res.ok || !payload?.success || payload.data === undefined) {
+    const message =
+      payload?.error?.message ||
+      payload?.message ||
+      `Request failed (${res.status})`;
+    throw new Error(message);
+  }
+
+  return payload.data;
+}
+
+export async function fetchMe(): Promise<StoredAuthUser> {
+  const data = await authenticatedFetch<StoredAuthUser>('/api/v1/auth/me');
+  if (typeof window !== 'undefined') {
+    localStorage.setItem(USER_KEY, JSON.stringify(data));
+  }
+  return data;
+}
+
+export function fetchApplications(): Promise<DashboardApplicationItem[]> {
+  return authenticatedFetch<DashboardApplicationItem[]>('/api/v1/applications');
 }

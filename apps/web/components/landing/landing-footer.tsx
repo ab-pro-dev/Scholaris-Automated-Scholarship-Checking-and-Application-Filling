@@ -100,7 +100,7 @@ export function LandingFooter() {
                   prefetch={false}
                   className="hover:text-[var(--ink)] transition-colors"
                 >
-                  Create Student Account
+                  Create Account
                 </Link>
               </li>
               <li>

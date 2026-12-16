@@ -7,7 +7,7 @@ const FAQS = [
   {
     id: 'ai-autofill',
     q: 'How does Scholaris automatically fill out scholarship applications?',
-    a: 'Once a scholarship URL passes verification, Scholaris inspects the portal form, extracts required fields and essay prompts, matches them against your student profile and OCR-parsed transcripts, drafts editable responses, and pre-fills the form before pausing for your review.',
+    a: 'Once a scholarship URL passes verification, Scholaris inspects the portal form, extracts required fields and essay prompts, matches them against your applicant profile and OCR-parsed transcripts, drafts editable responses, and pre-fills the form before pausing for your review.',
   },
   {
     id: 'no-login-check',

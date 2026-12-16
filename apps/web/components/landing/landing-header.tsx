@@ -2,7 +2,12 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, GraduationCap, Menu, Moon, Sun, X } from 'lucide-react';
+import { ArrowRight, GraduationCap, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
+import {
+  clearAuthSession,
+  getStoredAccessToken,
+  getStoredUser,
+} from '@/lib/auth-client';
 
 const NAV_LINKS = [
   { href: '#verify', label: 'Link Verification' },
@@ -14,6 +19,7 @@ const NAV_LINKS = [
 export function LandingHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [isDark, setIsDark] = useState(false);
+  const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -27,7 +33,19 @@ export function LandingHeader() {
     } catch {
       // ignore storage access issues
     }
+
+    const token = getStoredAccessToken();
+    const stored = getStoredUser();
+    if (token && stored?.user?.email) {
+      setSignedInEmail(stored.user.email);
+    }
   }, []);
+
+  const handleSignOut = () => {
+    clearAuthSession();
+    setSignedInEmail(null);
+    setMobileOpen(false);
+  };
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -122,27 +140,56 @@ export function LandingHeader() {
             )}
           </button>
 
-          <Link
-            href="/login"
-            prefetch={false}
-            style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-            className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-4 rounded-md border text-sm font-bold hover:border-[var(--ink)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-          >
-            Sign In
-          </Link>
+          {signedInEmail ? (
+            <>
+              <Link
+                href="/dashboard"
+                prefetch={false}
+                style={{
+                  backgroundColor: 'var(--primary)',
+                  color: 'var(--on-primary)',
+                }}
+                className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-md text-sm font-bold hover:opacity-90 transition-opacity duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                Dashboard
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+              <button
+                type="button"
+                onClick={handleSignOut}
+                title={`Sign out (${signedInEmail})`}
+                style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
+                className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 rounded-md border text-sm font-bold hover:border-[var(--ink)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <LogOut className="w-4 h-4" aria-hidden="true" />
+                Sign Out
+              </button>
+            </>
+          ) : (
+            <>
+              <Link
+                href="/login"
+                prefetch={false}
+                style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
+                className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-4 rounded-md border text-sm font-bold hover:border-[var(--ink)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                Sign In
+              </Link>
 
-          <Link
-            href="/register"
-            prefetch={false}
-            style={{
-              backgroundColor: 'var(--primary)',
-              color: 'var(--on-primary)',
-            }}
-            className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-md text-sm font-bold hover:opacity-90 transition-opacity duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-          >
-            Create Account
-            <ArrowRight className="w-4 h-4" aria-hidden="true" />
-          </Link>
+              <Link
+                href="/register"
+                prefetch={false}
+                style={{
+                  backgroundColor: 'var(--primary)',
+                  color: 'var(--on-primary)',
+                }}
+                className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-md text-sm font-bold hover:opacity-90 transition-opacity duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                Create Account
+                <ArrowRight className="w-4 h-4" aria-hidden="true" />
+              </Link>
+            </>
+          )}
 
           <button
             type="button"
@@ -182,28 +229,57 @@ export function LandingHeader() {
             </a>
           ))}
           <div className="pt-2 flex flex-col gap-2">
-            <Link
-              href="/login"
-              prefetch={false}
-              onClick={() => setMobileOpen(false)}
-              style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-              className="min-h-[44px] flex items-center justify-center rounded-md border text-sm font-bold"
-            >
-              Sign In
-            </Link>
-            <Link
-              href="/register"
-              prefetch={false}
-              onClick={() => setMobileOpen(false)}
-              style={{
-                backgroundColor: 'var(--primary)',
-                color: 'var(--on-primary)',
-              }}
-              className="min-h-[44px] flex items-center justify-center gap-2 rounded-md text-sm font-bold"
-            >
-              Create Account
-              <ArrowRight className="w-4 h-4" aria-hidden="true" />
-            </Link>
+            {signedInEmail ? (
+              <>
+                <Link
+                  href="/dashboard"
+                  prefetch={false}
+                  onClick={() => setMobileOpen(false)}
+                  style={{
+                    backgroundColor: 'var(--primary)',
+                    color: 'var(--on-primary)',
+                  }}
+                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-md text-sm font-bold"
+                >
+                  Dashboard
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
+                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-md border text-sm font-bold"
+                >
+                  <LogOut className="w-4 h-4" aria-hidden="true" />
+                  Sign Out
+                </button>
+              </>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  prefetch={false}
+                  onClick={() => setMobileOpen(false)}
+                  style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
+                  className="min-h-[44px] flex items-center justify-center rounded-md border text-sm font-bold"
+                >
+                  Sign In
+                </Link>
+                <Link
+                  href="/register"
+                  prefetch={false}
+                  onClick={() => setMobileOpen(false)}
+                  style={{
+                    backgroundColor: 'var(--primary)',
+                    color: 'var(--on-primary)',
+                  }}
+                  className="min-h-[44px] flex items-center justify-center gap-2 rounded-md text-sm font-bold"
+                >
+                  Create Account
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}
