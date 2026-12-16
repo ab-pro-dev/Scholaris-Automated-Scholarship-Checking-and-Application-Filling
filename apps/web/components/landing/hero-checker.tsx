@@ -2,6 +2,7 @@
 
 import React, { useRef, useState } from 'react';
 import Link from 'next/link';
+import { getStoredAccessToken } from '@/lib/auth-client';
 import {
   AlertTriangle,
   ArrowRight,
@@ -214,8 +215,14 @@ export function HeroChecker() {
   const circumference = 251.2;
   const strokeOffset = circumference - (clampedScore / 100) * circumference;
 
+  const targetScholarshipPath = result
+    ? `/scholarships?url=${encodeURIComponent(result.url)}`
+    : '/scholarships';
+  const isSignedIn = typeof window !== 'undefined' && Boolean(getStoredAccessToken());
   const applyHref = result
-    ? `/register?next=${encodeURIComponent(`/scholarships?url=${result.url}`)}`
+    ? isSignedIn
+      ? targetScholarshipPath
+      : `/register?redirect=${encodeURIComponent(targetScholarshipPath)}`
     : '/register';
 
   const renderCheckForm = (inputId: string) => (

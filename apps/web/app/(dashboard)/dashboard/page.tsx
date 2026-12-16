@@ -108,12 +108,14 @@ export default function DashboardPage() {
           </p>
         </article>
 
-        <article
+        <Link
+          href="/profile"
+          prefetch={false}
           style={{
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
           }}
-          className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-5 space-y-2"
+          className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-5 space-y-2 block hover:border-[var(--ink)] transition-colors"
         >
           <div className="flex items-center justify-between text-xs font-mono text-[var(--ink-muted)]">
             <span>PROFILE VAULT</span>
@@ -134,7 +136,7 @@ export default function DashboardPage() {
               ? 'Nationality and core applicant identity recorded.'
               : 'Complete your nationality, GPA, and transcripts to enable AI auto-fill.'}
           </p>
-        </article>
+        </Link>
 
         <article
           style={{
