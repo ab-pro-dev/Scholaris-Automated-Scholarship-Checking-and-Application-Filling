@@ -1,0 +1,216 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #F8FAFC;
+  --bg-subtle: #F1F5F9;
+  --surface: #FFFFFF;
+  --border: #CBD5E1;
+  --border-subtle: #E2E8F0;
+  --ink: #0F172A;
+  --ink-2: #334155;
+  --ink-muted: #475569;
+  --primary: #1E3A5F;
+  --primary-hover: #162D4A;
+  --on-primary: #FFFFFF;
+  --accent: #B45309;
+  --accent-hover: #92400E;
+  --on-accent: #FFFFFF;
+  --accent-tint: #FEF3C7;
+  --accent-ink: #92400E;
+  --nav-bg: rgba(248, 250, 252, 0.9);
+  --grid-line: rgba(15, 23, 42, 0.045);
+}
+
+html.dark {
+  --bg: #0B121E;
+  --bg-subtle: #111A2B;
+  --surface: #152136;
+  --border: rgba(148, 163, 184, 0.25);
+  --border-subtle: rgba(148, 163, 184, 0.14);
+  --ink: #F8FAFC;
+  --ink-2: #CBD5E1;
+  --ink-muted: #94A3B8;
+  --primary: #F59E0B;
+  --primary-hover: #D97706;
+  --on-primary: #090F1A;
+  --accent: #D97706;
+  --accent-hover: #B45309;
+  --on-accent: #090F1A;
+  --accent-tint: rgba(245, 158, 11, 0.14);
+  --accent-ink: #FCD34D;
+  --nav-bg: rgba(11, 18, 30, 0.9);
+  --grid-line: rgba(148, 163, 184, 0.05);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    background-color: var(--bg);
+    color: var(--ink);
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    caret-color: var(--accent);
+  }
+
+  body {
+    background-color: var(--bg);
+    color: var(--ink);
+    overflow-x: hidden;
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  ::selection {
+    background-color: var(--primary);
+    color: var(--on-primary);
+  }
+
+  a {
+    text-underline-offset: 4px;
+  }
+}
+
+.hero-verify-band {
+  min-height: calc(100dvh - 4rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 2.5rem 0 4.5rem;
+  border-bottom: 1px solid var(--border);
+  background: radial-gradient(
+    circle at 50% 24%,
+    color-mix(in srgb, #F59E0B 15.4%, transparent),
+    transparent 65%
+  ), var(--bg);
+}
+
+.hls-v2 {
+  margin-top: 2rem;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 1rem;
+}
+
+@media (max-width: 639px) {
+  .hls-v2 {
+    grid-template-columns: 1fr;
+  }
+}
+
+.hls2-card {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-top: 2px solid var(--accent);
+  border-radius: 8px;
+  padding: 1.15rem 1.2rem;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.wf-v2 {
+  min-height: calc(100dvh - 4rem);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding-block: 4.5rem;
+  background-color: var(--bg-subtle);
+}
+
+.wf2-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.35fr);
+  gap: 3.5rem;
+  align-items: center;
+}
+
+@media (max-width: 900px) {
+  .wf2-split {
+    grid-template-columns: 1fr;
+    gap: 2.25rem;
+  }
+}
+
+.wf2-rail {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+  padding-left: 2rem;
+  border-left: 2px solid var(--accent);
+}
+
+.wf2-item {
+  background-color: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 1.5rem 1.75rem;
+}
+
+@keyframes wfFocusScale {
+  from {
+    opacity: 0.35;
+    transform: scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.wf-m3-cta svg {
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.wf-m3-cta:hover svg {
+  transform: translateX(3px);
+}
+
+.wf-m3-rail:hover .wf-m3-card:not(:hover) {
+  opacity: 0.72;
+}
+
+.wf-m3-card {
+  transition: opacity 180ms ease, border-color 180ms ease;
+}
+
+.wf-m3-card:hover {
+  border-color: var(--accent);
+}
+
+@supports (animation-timeline: view()) {
+  .wf-m3-rail {
+    animation-name: wfFocusScale;
+    animation-fill-mode: both;
+    animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+    animation-timeline: view();
+    animation-range: entry 5% cover 32%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wf-m3-rail {
+    animation: none !important;
+    transform: none !important;
+  }
+  .wf-m3-cta:hover svg {
+    transform: none !important;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.001ms !important;
+    animation-duration: 0.001ms !important;
+  }
+}

@@ -44,6 +44,51 @@ export interface VerificationExecutionResult {
   };
 }
 
+/**
+ * Scans webpage text for high-risk scam heuristics using deterministic regex checks.
+ */
+export function scanHeuristicRedFlags(text: string, domain: string): string[] {
+  const flags: string[] = [];
+  const lowerText = text.toLowerCase();
+
+  // 1. Upfront Fee / Payment request
+  if (
+    /\b(application\s+fee|processing\s+fee|registration\s+fee|admin\s+fee|wire\s+transfer|moneygram|western\s+union|gift\s+card|bitcoin|crypto|pay\s+to\s+apply)\b/i.test(
+      lowerText
+    )
+  ) {
+    flags.push('FEE_REQUIRED');
+  }
+
+  // 2. Sensitive banking / credential theft
+  if (
+    /\b(bank\s+account\s+pin|atm\s+card|online\s+banking\s+password|credit\s+card\s+cvv|routing\s+number\s+to\s+claim)\b/i.test(
+      lowerText
+    )
+  ) {
+    flags.push('CREDENTIAL_OR_BANKING_REQUEST');
+  }
+
+  // 3. Free public email used as primary contact for an institutional opportunity
+  if (
+    /@(gmail|yahoo|hotmail|outlook|protonmail|mail)\.com/i.test(lowerText) &&
+    !domain.includes('gmail.com')
+  ) {
+    flags.push('SUSPICIOUS_FREE_EMAIL_CONTACT');
+  }
+
+  // 4. False guarantee claims
+  if (
+    /\b(100%\s+guaranteed|guaranteed\s+scholarship|everyone\s+wins|no\s+eligibility\s+required\s+money)\b/i.test(
+      lowerText
+    )
+  ) {
+    flags.push('UNREALISTIC_GUARANTEE');
+  }
+
+  return flags;
+}
+
 export class ScholarshipVerificationService {
   constructor(
     private readonly prisma: PrismaClient,
@@ -51,49 +96,8 @@ export class ScholarshipVerificationService {
     private readonly fetcher: ScholarshipFetcherService = new ScholarshipFetcherService()
   ) {}
 
-  /**
-   * Pre-scans webpage text for high-risk scam heuristics before AI evaluation.
-   */
   private scanHeuristicRedFlags(text: string, domain: string): string[] {
-    const flags: string[] = [];
-    const lowerText = text.toLowerCase();
-
-    // 1. Upfront Fee / Payment request
-    if (
-      /\b(application\s+fee|processing\s+fee|registration\s+fee|admin\s+fee|wire\s+transfer|moneygram|western\s+union|gift\s+card|bitcoin|crypto|pay\s+to\s+apply)\b/i.test(
-        lowerText
-      )
-    ) {
-      flags.push('FEE_REQUIRED');
-    }
-
-    // 2. Sensitive banking / credential theft
-    if (
-      /\b(bank\s+account\s+pin|atm\s+card|online\s+banking\s+password|credit\s+card\s+cvv|routing\s+number\s+to\s+claim)\b/i.test(
-        lowerText
-      )
-    ) {
-      flags.push('CREDENTIAL_OR_BANKING_REQUEST');
-    }
-
-    // 3. Free public email used as primary contact for an institutional opportunity
-    if (
-      /@(gmail|yahoo|hotmail|outlook|protonmail|mail)\.com/i.test(lowerText) &&
-      !domain.includes('gmail.com')
-    ) {
-      flags.push('SUSPICIOUS_FREE_EMAIL_CONTACT');
-    }
-
-    // 4. False guarantee claims
-    if (
-      /\b(100%\s+guaranteed|guaranteed\s+scholarship|everyone\s+wins|no\s+eligibility\s+required\s+money)\b/i.test(
-        lowerText
-      )
-    ) {
-      flags.push('UNREALISTIC_GUARANTEE');
-    }
-
-    return flags;
+    return scanHeuristicRedFlags(text, domain);
   }
 
   /**

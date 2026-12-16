@@ -11,6 +11,7 @@ const envSchema = z.object({
   REDIS_URL: z.string().default('redis://localhost:6379'),
   JWT_SECRET: z.string().default('scholaris-dev-jwt-secret-key-32-bytes-secure!!'),
   JWT_REFRESH_SECRET: z.string().default('scholaris-dev-refresh-secret-key-32-bytes!!'),
+  GOOGLE_CLIENT_ID: z.string().optional(),
   CORS_ORIGIN: z.string().default('http://localhost:3000'),
   S3_ENDPOINT: z.string().default('http://localhost:9000'),
   S3_BUCKET: z.string().default('scholaris-documents'),

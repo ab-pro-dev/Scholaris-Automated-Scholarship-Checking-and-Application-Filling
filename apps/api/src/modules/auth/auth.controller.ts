@@ -3,6 +3,7 @@ import {
   registerSchema,
   loginSchema,
   refreshTokenSchema,
+  googleAuthSchema,
 } from '@scholaris/validation';
 import { AuthService } from './auth.service.js';
 
@@ -25,6 +26,16 @@ export class AuthController {
     const input = loginSchema.parse(request.body);
     const service = this.getService(request);
     const result = await service.login(input);
+    return reply.status(200).send({
+      success: true,
+      data: result,
+    });
+  };
+
+  googleAuth = async (request: FastifyRequest, reply: FastifyReply) => {
+    const input = googleAuthSchema.parse(request.body);
+    const service = this.getService(request);
+    const result = await service.authenticateWithGoogle(input.idToken);
     return reply.status(200).send({
       success: true,
       data: result,

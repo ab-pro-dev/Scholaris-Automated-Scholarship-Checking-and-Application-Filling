@@ -7,6 +7,7 @@ export const authRoutes: FastifyPluginAsync = async (server) => {
   // Authentication Endpoints
   server.post('/api/v1/auth/register', controller.register);
   server.post('/api/v1/auth/login', controller.login);
+  server.post('/api/v1/auth/google', controller.googleAuth);
   server.post('/api/v1/auth/refresh', controller.refreshToken);
 
   // Protected Account Route

@@ -87,6 +87,12 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password');
     }
 
+    if (!user.passwordHash) {
+      throw new UnauthorizedError(
+        'This account was created with Google Sign-In. Please continue with Google.'
+      );
+    }
+
     const isPasswordValid = await bcrypt.compare(input.password, user.passwordHash);
     if (!isPasswordValid) {
       throw new UnauthorizedError('Invalid email or password');
@@ -113,6 +119,151 @@ export class AuthService {
         },
       });
     }
+
+    return {
+      user: this.mapUserToDTO(user),
+      profile: this.mapProfileToDTO(profile),
+      tokens,
+    };
+  }
+
+  async authenticateWithGoogle(idToken: string): Promise<AuthResult> {
+    if (!env.GOOGLE_CLIENT_ID) {
+      throw new UnauthorizedError(
+        'Google OAuth is not configured on the server (set GOOGLE_CLIENT_ID in .env).'
+      );
+    }
+
+    let tokenInfo: {
+      aud?: string;
+      sub?: string;
+      email?: string;
+      email_verified?: string | boolean;
+      given_name?: string;
+      family_name?: string;
+      name?: string;
+      iss?: string;
+      exp?: string;
+    };
+
+    try {
+      const response = await fetch(
+        `https://oauth2.googleapis.com/tokeninfo?id_token=${encodeURIComponent(idToken)}`
+      );
+      if (!response.ok) {
+        throw new UnauthorizedError('Invalid Google authentication token');
+      }
+      tokenInfo = (await response.json()) as typeof tokenInfo;
+    } catch (err) {
+      if (err instanceof UnauthorizedError) throw err;
+      throw new UnauthorizedError('Unable to verify Google authentication token');
+    }
+
+    const validIssuer =
+      tokenInfo.iss === 'accounts.google.com' ||
+      tokenInfo.iss === 'https://accounts.google.com';
+    const isVerified =
+      tokenInfo.email_verified === true || tokenInfo.email_verified === 'true';
+
+    if (
+      !validIssuer ||
+      tokenInfo.aud !== env.GOOGLE_CLIENT_ID ||
+      !tokenInfo.sub ||
+      !tokenInfo.email ||
+      !isVerified
+    ) {
+      throw new UnauthorizedError('Google account verification failed');
+    }
+
+    const email = tokenInfo.email.toLowerCase().trim();
+    const googleId = tokenInfo.sub;
+    const firstName = (tokenInfo.given_name || tokenInfo.name?.split(' ')[0] || 'Student').slice(0, 100);
+    const lastName = (
+      tokenInfo.family_name ||
+      tokenInfo.name?.split(' ').slice(1).join(' ') ||
+      'Scholar'
+    ).slice(0, 100);
+    const fullName = `${firstName} ${lastName}`.trim();
+
+    let user = await this.prisma.user.findFirst({
+      where: {
+        OR: [{ googleId }, { email }],
+      },
+      include: { profile: true },
+    });
+
+    if (!user) {
+      const created = await this.prisma.$transaction(async (tx) => {
+        const newUser = await tx.user.create({
+          data: {
+            email,
+            googleId,
+            authProvider: 'GOOGLE',
+            passwordHash: null,
+            role: 'STUDENT',
+            isEmailVerified: true,
+          },
+        });
+
+        const newProfile = await tx.userProfile.create({
+          data: {
+            userId: newUser.id,
+            firstName,
+            lastName,
+            fullName,
+            nationality: 'Unknown',
+            residenceCountry: 'Unknown',
+            city: 'Unknown',
+          },
+        });
+
+        return { user: newUser, profile: newProfile };
+      });
+
+      const tokens = this.generateTokens({
+        sub: created.user.id,
+        email: created.user.email,
+        role: created.user.role,
+      });
+
+      return {
+        user: this.mapUserToDTO(created.user),
+        profile: this.mapProfileToDTO(created.profile),
+        tokens,
+      };
+    }
+
+    if (!user.googleId || !user.isEmailVerified) {
+      user = await this.prisma.user.update({
+        where: { id: user.id },
+        data: {
+          googleId: user.googleId ?? googleId,
+          isEmailVerified: true,
+        },
+        include: { profile: true },
+      });
+    }
+
+    let profile = user.profile;
+    if (!profile) {
+      profile = await this.prisma.userProfile.create({
+        data: {
+          userId: user.id,
+          firstName,
+          lastName,
+          fullName,
+          nationality: 'Unknown',
+          residenceCountry: 'Unknown',
+          city: 'Unknown',
+        },
+      });
+    }
+
+    const tokens = this.generateTokens({
+      sub: user.id,
+      email: user.email,
+      role: user.role,
+    });
 
     return {
       user: this.mapUserToDTO(user),

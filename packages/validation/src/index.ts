@@ -32,6 +32,12 @@ export const refreshTokenSchema = z.object({
 
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
 
+export const googleAuthSchema = z.object({
+  idToken: z.string().min(1, 'Google ID token is required'),
+});
+
+export type GoogleAuthInput = z.infer<typeof googleAuthSchema>;
+
 export const forgotPasswordSchema = z.object({
   email: z.string().email('Please enter a valid email address').toLowerCase().trim(),
 });

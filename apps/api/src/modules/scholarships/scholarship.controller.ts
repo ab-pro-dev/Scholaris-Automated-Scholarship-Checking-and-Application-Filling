@@ -3,6 +3,7 @@ import { analyzeScholarshipSchema, createRequirementSchema } from '@scholaris/va
 import { ScholarshipService, ListScholarshipsQuery } from './scholarship.service.js';
 import { ScholarshipFetcherService } from './scholarship-fetcher.service.js';
 import { ScholarshipVerificationService } from './scholarship-verification.service.js';
+import { checkPublicScholarshipUrl } from './public-scholarship-check.js';
 import { ScholarshipRequirementsService } from './scholarship-requirements.service.js';
 import { EligibilityMatcherService } from './eligibility-matcher.service.js';
 import { AIAuditService } from '../ai/ai-audit.service.js';
@@ -91,6 +92,22 @@ export class ScholarshipController {
     const requirementsService = this.getRequirementsService(request);
     return new EligibilityMatcherService(prisma, requirementsService);
   }
+
+  /**
+   * POST /api/v1/scholarships/check-public
+   * Unauthenticated SSRF-safe link authenticity & scam pre-screen for the landing page.
+   */
+  checkPublicUrl = async (request: FastifyRequest, reply: FastifyReply) => {
+    const { url } = analyzeScholarshipSchema.pick({ url: true }).parse(request.body);
+    const fetcher =
+      (request.server as any).scholarshipFetcherService || new ScholarshipFetcherService();
+    const data = await checkPublicScholarshipUrl(url, fetcher);
+
+    return reply.status(200).send({
+      success: true,
+      data,
+    });
+  };
 
   /**
    * POST /api/v1/scholarships/analyze

@@ -27,16 +27,15 @@ Unlike generic AI auto-appliers or opaque form fillers, **Scholaris** enforces t
 
 ## Operating Context
 
-- **Student Workflow:** Register/Sign In (`/api/v1/auth/*`) -> Build Academic Profile (`/api/v1/profile/*`) -> Upload Supporting PDFs/DOCX/Images to Private S3 Vault with background OCR (`/api/v1/documents/*`) -> Submit External Scholarship URL for SSRF-safe Authenticity Verification (`VERIFIED` / `UNCERTAIN` / `SUSPICIOUS`, `/api/v1/scholarships/*`) -> Check Eligibility Breakdown -> Create Application & Run AI Semantic Field Matching (`PROFILE`, `DOCUMENT`, `USER_INPUT`, `AI_DRAFT`) -> Resolve Missing Info & Edit AI Motivation Drafts (`/api/v1/applications/:id/missing-info`, `/draft-essay`) -> Handle Portal Login/CAPTCHA Handoff if Paused (`/api/v1/automation/sessions/*`) -> Inspect Pre-Submission Review + Portal Screenshot Snapshot -> Sign Explicit Consent (`POST /approve`) & Trigger Submission (`POST /submit`) -> Track Applications, Deadlines & Proof Receipts (`/api/v1/applications`).
+- **Visitor & Student Workflow:** Anonymous Visitor inspects scholarship link authenticity on `/` with no login required (`POST /api/v1/scholarships/check-public`) -> Student Registers/Signs In only when ready to apply (`/api/v1/auth/*`) -> Builds Academic Profile (`/api/v1/profile/*`) -> Uploads Supporting PDFs/DOCX/Images to Private S3 Vault with background OCR (`/api/v1/documents/*`) -> Persists & Inspects External Scholarship URL Verification (`VERIFIED` / `UNCERTAIN` / `SUSPICIOUS`, `/api/v1/scholarships/*`) -> Checks Eligibility Breakdown -> Creates Application & Runs AI Semantic Field Matching (`PROFILE`, `DOCUMENT`, `USER_INPUT`, `AI_DRAFT`) -> Resolves Missing Info & Edits AI Motivation Drafts (`/api/v1/applications/:id/missing-info`, `/draft-essay`) -> Handles Portal Login/CAPTCHA Handoff if Paused (`/api/v1/automation/sessions/*`) -> Inspects Pre-Submission Review + Portal Screenshot Snapshot -> Signs Explicit Consent (`POST /approve`) & Triggers Submission (`POST /submit`) -> Tracks Applications, Deadlines & Proof Receipts (`/api/v1/applications`).
 - **Admin Workflow:** Role-guarded monitoring console (`ADMIN` role only via `/api/v1/admin/metrics` and `/api/v1/admin/audit-logs`).
 - **Runtime Environment:** Desktop and mobile web browsers backed by Fastify REST API (`:3001`), PostgreSQL (`:5432`), Redis/BullMQ (`:6379`), MinIO/S3 (`:9000`), and sandboxed Playwright Chromium workers.
 
 ## Capabilities and Constraints
 
-- **API Contract Ready:** All REST endpoints, Zod validation schemas (`@scholaris/validation`), TypeScript DTOs (`@scholaris/types`), and backend tests (`197/197` passing across API, AI, and browser worker) already exist.
-- **No Active `apps/web` Scaffold:** Previous frontend files were deleted so the web application will be scaffolded and built cleanly screen by screen.
+- **API Contract Ready:** All REST endpoints—including unauthenticated `POST /api/v1/scholarships/check-public`—plus Zod validation schemas (`@scholaris/validation`), TypeScript DTOs (`@scholaris/types`), and backend tests already exist.
+- **Active Web Surface & Pending Routes:** `apps/web` serves the public Home & URL Verification page (`/`). Authentication (`/login`, `/register`), student workspace (`/dashboard/*`), and admin monitoring (`/admin`) routes remain pending.
 - **Security & Privacy Invariants:** Cross-user tenant isolation on all student resources, SSRF subnet/protocol blocking on URL inspection, private pre-signed S3 URLs, encrypted passport storage excluded from AI prompts, and explicit review/approval flags on AI drafts (`sourceType: 'AI_DRAFT'`).
-- **Frontend Visual Decisions Intentionally Open:** Visual direction, color tokens, typography, layout structure, and component styling are undecided and deferred until new surface work begins.
 
 ## Brand Commitments
 

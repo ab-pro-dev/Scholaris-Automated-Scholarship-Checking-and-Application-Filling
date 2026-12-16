@@ -472,4 +472,72 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       expect(body.data.aiMetrics.model).toBe('gemini-1.5-flash');
     });
   });
+
+  describe('POST /api/v1/scholarships/check-public (Unauthenticated Link Check)', () => {
+    it('verifies a recognized .edu link publicly without Authorization header', async () => {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/scholarships/check-public',
+        payload: {
+          url: 'https://fellowships.stanford.edu/apply',
+        },
+      });
+
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(res.body);
+      expect(body.success).toBe(true);
+      expect(body.data.status).toBe('VERIFIED');
+      expect(body.data.confidenceScore).toBeGreaterThanOrEqual(80);
+      expect(body.data.canApply).toBe(true);
+      expect(body.data.requiresLoginToApply).toBe(true);
+    });
+
+    it('flags a page with upfront fee text as SUSPICIOUS and blocks applying', async () => {
+      const prevFetcher = (app as any).scholarshipFetcherService;
+      (app as any).scholarshipFetcherService = new (class extends ScholarshipFetcherService {
+        async fetchSafeContent(targetUrl: string): Promise<FetchedWebContent> {
+          return {
+            html: '<html><body>Pay an application fee via wire transfer</body></html>',
+            cleanText: 'Submit your $50 processing fee via Western Union to claim award.',
+            title: 'Fast Scholarship Award',
+            finalUrl: targetUrl,
+            statusCode: 200,
+            contentLengthBytes: 120,
+          };
+        }
+      })();
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/scholarships/check-public',
+        payload: {
+          url: 'https://instant-award-portal.org/pay',
+        },
+      });
+
+      (app as any).scholarshipFetcherService = prevFetcher;
+
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(res.body);
+      expect(body.data.status).toBe('SUSPICIOUS');
+      expect(body.data.scamFlags).toContain('FEE_REQUIRED');
+      expect(body.data.canApply).toBe(false);
+    });
+
+    it('blocks localhost SSRF targets cleanly on the public endpoint', async () => {
+      const prevFetcher = (app as any).scholarshipFetcherService;
+      (app as any).scholarshipFetcherService = new ScholarshipFetcherService();
+
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/v1/scholarships/check-public',
+        payload: {
+          url: 'http://127.0.0.1:3001/api/v1/admin/metrics',
+        },
+      });
+
+      (app as any).scholarshipFetcherService = prevFetcher;
+      expect(res.statusCode).toBe(400);
+    });
+  });
 });
