@@ -1,0 +1,691 @@
+'use client';
+
+import React, { useCallback, useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams } from 'next/navigation';
+import {
+  ArrowLeft,
+  CheckCircle2,
+  Loader2,
+  Lock,
+  Save,
+  Send,
+  Sparkles,
+} from 'lucide-react';
+import {
+  ApplicationReviewData,
+  approveApplicationSubmission,
+  draftApplicationEssay,
+  getApplicationReview,
+  getApplicationSubmissionStatus,
+  matchApplicationFields,
+  resolveMissingInfoItem,
+  SubmissionStatusData,
+  submitApprovedApplication,
+  updateFieldMapping,
+} from '@/lib/applications-client';
+
+function getSourceBadgeClass(source?: string | null): string {
+  switch (source) {
+    case 'PROFILE':
+      return 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300';
+    case 'DOCUMENT':
+      return 'border-sky-600/35 bg-sky-600/10 text-sky-700 dark:text-sky-300';
+    case 'AI_DRAFT':
+      return 'border-amber-600/35 bg-amber-600/10 text-amber-800 dark:text-amber-300';
+    default:
+      return 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--ink-2)]';
+  }
+}
+
+export default function ApplicationReviewPage() {
+  const params = useParams<{ id: string }>();
+  const applicationId = params?.id || '';
+
+  const [review, setReview] = useState<ApplicationReviewData | null>(null);
+  const [submissionStatus, setSubmissionStatus] =
+    useState<SubmissionStatusData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState('');
+  const [statusMessage, setStatusMessage] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+
+  // Inline edits
+  const [fieldDrafts, setFieldDrafts] = useState<Record<string, string>>({});
+  const [missingDrafts, setMissingDrafts] = useState<Record<string, string>>({});
+
+  // Essay assistant
+  const [essayPrompt, setEssayPrompt] = useState('');
+  const [essayTone, setEssayTone] = useState<
+    'ACADEMIC' | 'MOTIVATIONAL' | 'PROFESSIONAL' | 'PERSONAL'
+  >('ACADEMIC');
+  const [essayWordLimit, setEssayWordLimit] = useState('350');
+  const [essayOutput, setEssayOutput] = useState('');
+
+  // Consent gate
+  const [consentChecked, setConsentChecked] = useState(false);
+  const [consentSignature, setConsentSignature] = useState('');
+
+  const loadReview = useCallback(async () => {
+    if (!applicationId) return;
+    setLoading(true);
+    try {
+      const data = await getApplicationReview(applicationId);
+      setReview(data);
+
+      const nextFieldDrafts: Record<string, string> = {};
+      for (const f of data.fieldMappings || []) {
+        nextFieldDrafts[f.id] = f.mappedValue || '';
+      }
+      setFieldDrafts(nextFieldDrafts);
+
+      const nextMissingDrafts: Record<string, string> = {};
+      for (const m of data.missingInformation || []) {
+        nextMissingDrafts[m.id] = m.userResponse || '';
+      }
+      setMissingDrafts(nextMissingDrafts);
+
+      try {
+        const sub = await getApplicationSubmissionStatus(applicationId);
+        setSubmissionStatus(sub);
+      } catch {
+        // optional
+      }
+
+      setErrorMessage('');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Unable to load application review.'
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, [applicationId]);
+
+  useEffect(() => {
+    void loadReview();
+  }, [loadReview]);
+
+  const handleRunMatch = async () => {
+    setBusyAction('match');
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      await matchApplicationFields(applicationId);
+      await loadReview();
+      setStatusMessage('AI field matching completed.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Field matching failed.'
+      );
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSaveField = async (fieldId: string) => {
+    setBusyAction(`field-${fieldId}`);
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      await updateFieldMapping(applicationId, {
+        fieldId,
+        mappedValue: fieldDrafts[fieldId] ?? '',
+      });
+      await loadReview();
+      setStatusMessage('Field value updated.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to update field.'
+      );
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleResolveMissing = async (infoId: string) => {
+    const response = (missingDrafts[infoId] || '').trim();
+    if (!response) {
+      setErrorMessage('Please enter a response before saving.');
+      return;
+    }
+    setBusyAction(`missing-${infoId}`);
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      await resolveMissingInfoItem(applicationId, infoId, response);
+      await loadReview();
+      setStatusMessage('Missing information resolved.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to resolve missing item.'
+      );
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleDraftEssay = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (essayPrompt.trim().length < 5) {
+      setErrorMessage('Please enter an essay prompt (at least 5 characters).');
+      return;
+    }
+    setBusyAction('essay');
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      const result = await draftApplicationEssay(applicationId, {
+        prompt: essayPrompt.trim(),
+        targetTone: essayTone,
+        wordLimit: essayWordLimit ? Number(essayWordLimit) : undefined,
+      });
+      setEssayOutput(
+        result.draft || result.content || result.essay || JSON.stringify(result)
+      );
+      setStatusMessage('AI essay draft generated from your verified profile.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Failed to generate essay draft.'
+      );
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleApprove = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!consentChecked || consentSignature.trim().length < 3) {
+      setErrorMessage(
+        'Check the consent box and enter your full name signature to authorize.'
+      );
+      return;
+    }
+    setBusyAction('approve');
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      await approveApplicationSubmission(applicationId, consentSignature.trim());
+      await loadReview();
+      setStatusMessage('Digital consent recorded. Submission unlocked.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Authorization failed.'
+      );
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  const handleSubmit = async () => {
+    setBusyAction('submit');
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      await submitApprovedApplication(applicationId);
+      await loadReview();
+      setStatusMessage('Application submission queued.');
+    } catch (err) {
+      setErrorMessage(
+        err instanceof Error ? err.message : 'Submission failed.'
+      );
+    } finally {
+      setBusyAction('');
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="py-16 flex items-center justify-center gap-2 text-sm font-mono text-[var(--ink-muted)]">
+        <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" aria-hidden="true" />
+        Loading application review…
+      </div>
+    );
+  }
+
+  if (!review) {
+    return (
+      <div className="space-y-4">
+        <Link
+          href="/applications"
+          prefetch={false}
+          className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+          Back to Applications
+        </Link>
+        <p className="rounded-md border border-red-600/40 bg-red-600/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+          {errorMessage || 'Application not found.'}
+        </p>
+      </div>
+    );
+  }
+
+  const app = review.application;
+  const isApproved = Boolean(app.userApprovedAt);
+  const isSubmitted = app.status === 'SUBMITTED';
+  const screenshotUrl =
+    review.previewScreenshotUrl || app.portalScreenshotUrl || null;
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[var(--border)]">
+        <div className="space-y-2">
+          <Link
+            href="/applications"
+            prefetch={false}
+            className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
+            Back to Applications
+          </Link>
+          <h1 className="font-serif text-3xl font-bold tracking-tight text-[var(--ink)]">
+            {app.scholarship?.title || 'Application Review'}
+          </h1>
+          <p className="text-xs font-mono text-[var(--ink-muted)]">
+            Status: {app.status} · Unresolved Mandatory Items: {review.unresolvedCount}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          disabled={Boolean(busyAction) || isSubmitted}
+          onClick={() => void handleRunMatch()}
+          style={{
+            backgroundColor: 'var(--primary)',
+            color: 'var(--on-primary)',
+          }}
+          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-md text-xs font-bold cursor-pointer hover:opacity-90 disabled:opacity-50 shrink-0"
+        >
+          {busyAction === 'match' ? (
+            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
+          ) : (
+            <Sparkles className="w-4 h-4" aria-hidden="true" />
+          )}
+          Run AI Field Match
+        </button>
+      </div>
+
+      {statusMessage && (
+        <p className="rounded-md border border-emerald-600/40 bg-emerald-600/10 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
+          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
+          {statusMessage}
+        </p>
+      )}
+
+      {errorMessage && (
+        <p
+          role="alert"
+          className="rounded-md border border-red-600/40 bg-red-600/10 px-4 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300"
+        >
+          {errorMessage}
+        </p>
+      )}
+
+      {/* Missing Information Queue */}
+      {review.missingInformation && review.missingInformation.length > 0 && (
+        <section
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+          }}
+          className="rounded-lg border border-l-[3px] border-l-[var(--accent)] p-6 space-y-4"
+        >
+          <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
+            Missing Information Queue
+          </h2>
+          <div className="space-y-3">
+            {review.missingInformation.map((item) => (
+              <div
+                key={item.id}
+                className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-2"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <p className="font-serif text-sm font-bold text-[var(--ink)]">
+                    {item.questionPrompt || item.fieldName}
+                  </p>
+                  <span className="text-[11px] font-mono font-bold text-[var(--accent-ink)]">
+                    {item.isResolved ? 'RESOLVED' : item.isMandatory ? 'MANDATORY' : 'OPTIONAL'}
+                  </span>
+                </div>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={missingDrafts[item.id] || ''}
+                    onChange={(e) =>
+                      setMissingDrafts((prev) => ({
+                        ...prev,
+                        [item.id]: e.target.value,
+                      }))
+                    }
+                    placeholder="Enter verified value…"
+                    style={{
+                      backgroundColor: 'var(--surface)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--ink)',
+                    }}
+                    className="flex-1 min-h-[40px] px-3 rounded-md border text-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void handleResolveMissing(item.id)}
+                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                    Save Answer
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Mapped Fields & Provenance */}
+      <section
+        style={{
+          backgroundColor: 'var(--surface)',
+          borderColor: 'var(--border)',
+        }}
+        className="rounded-lg border overflow-hidden"
+      >
+        <div className="px-6 py-4 border-b border-[var(--border-subtle)]">
+          <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
+            Mapped Portal Fields & Source Provenance
+          </h2>
+        </div>
+
+        {!review.fieldMappings || review.fieldMappings.length === 0 ? (
+          <div className="p-6 text-sm text-[var(--ink-2)]">
+            No portal fields mapped yet. Click <strong>Run AI Field Match</strong> above once portal fields are detected.
+          </div>
+        ) : (
+          <div className="divide-y divide-[var(--border-subtle)]">
+            {review.fieldMappings.map((field) => (
+              <div
+                key={field.id}
+                className="p-5 flex flex-col lg:flex-row lg:items-center gap-3 justify-between"
+              >
+                <div className="space-y-1 min-w-[14rem]">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 rounded border text-[11px] font-mono font-bold ${getSourceBadgeClass(
+                        field.sourceType
+                      )}`}
+                    >
+                      {field.sourceType || 'USER_INPUT'}
+                    </span>
+                  </div>
+                  <p className="font-serif text-sm font-bold text-[var(--ink)]">
+                    {field.fieldLabel || field.fieldName || 'Portal Field'}
+                  </p>
+                </div>
+
+                <div className="flex flex-1 gap-2">
+                  <input
+                    type="text"
+                    value={fieldDrafts[field.id] ?? ''}
+                    onChange={(e) =>
+                      setFieldDrafts((prev) => ({
+                        ...prev,
+                        [field.id]: e.target.value,
+                      }))
+                    }
+                    style={{
+                      backgroundColor: 'var(--bg)',
+                      borderColor: 'var(--border)',
+                      color: 'var(--ink)',
+                    }}
+                    className="flex-1 min-h-[40px] px-3 rounded-md border text-sm"
+                  />
+                  <button
+                    type="button"
+                    disabled={Boolean(busyAction)}
+                    onClick={() => void handleSaveField(field.id)}
+                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer"
+                  >
+                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
+                    Save
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* AI Essay Drafting Assistant + Portal Snapshot */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <form
+          onSubmit={handleDraftEssay}
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+          }}
+          className="rounded-lg border p-6 space-y-4"
+        >
+          <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
+            AI Essay Drafting Assistant
+          </h2>
+          <div className="space-y-1.5">
+            <label
+              htmlFor="essay-prompt"
+              className="block text-xs font-mono font-semibold text-[var(--ink-2)]"
+            >
+              Portal Essay Prompt
+            </label>
+            <textarea
+              id="essay-prompt"
+              rows={3}
+              value={essayPrompt}
+              onChange={(e) => setEssayPrompt(e.target.value)}
+              placeholder="Paste the scholarship motivation or statement prompt…"
+              style={{
+                backgroundColor: 'var(--bg)',
+                borderColor: 'var(--border)',
+                color: 'var(--ink)',
+              }}
+              className="w-full p-3 rounded-md border text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label
+                htmlFor="essay-tone"
+                className="block text-xs font-mono font-semibold text-[var(--ink-2)] mb-1"
+              >
+                Tone
+              </label>
+              <select
+                id="essay-tone"
+                value={essayTone}
+                onChange={(e) =>
+                  setEssayTone(
+                    e.target.value as
+                      | 'ACADEMIC'
+                      | 'MOTIVATIONAL'
+                      | 'PROFESSIONAL'
+                      | 'PERSONAL'
+                  )
+                }
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+                className="w-full min-h-[40px] px-3 rounded-md border text-sm"
+              >
+                <option value="ACADEMIC">Academic</option>
+                <option value="MOTIVATIONAL">Motivational</option>
+                <option value="PROFESSIONAL">Professional</option>
+                <option value="PERSONAL">Personal</option>
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="essay-words"
+                className="block text-xs font-mono font-semibold text-[var(--ink-2)] mb-1"
+              >
+                Word limit
+              </label>
+              <input
+                id="essay-words"
+                type="number"
+                min={50}
+                max={1500}
+                value={essayWordLimit}
+                onChange={(e) => setEssayWordLimit(e.target.value)}
+                style={{
+                  backgroundColor: 'var(--bg)',
+                  borderColor: 'var(--border)',
+                  color: 'var(--ink)',
+                }}
+                className="w-full min-h-[40px] px-3 rounded-md border text-sm"
+              />
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={Boolean(busyAction)}
+            style={{
+              backgroundColor: 'var(--primary)',
+              color: 'var(--on-primary)',
+            }}
+            className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-md text-xs font-bold cursor-pointer hover:opacity-90"
+          >
+            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
+            {busyAction === 'essay' ? 'Drafting…' : 'Generate AI Draft'}
+          </button>
+
+          {essayOutput && (
+            <textarea
+              rows={6}
+              value={essayOutput}
+              onChange={(e) => setEssayOutput(e.target.value)}
+              aria-label="Generated essay draft"
+              style={{
+                backgroundColor: 'var(--bg-subtle)',
+                borderColor: 'var(--border)',
+                color: 'var(--ink)',
+              }}
+              className="w-full p-3 rounded-md border text-sm leading-relaxed"
+            />
+          )}
+        </form>
+
+        {/* Mandatory Consent Gate & Portal Preview */}
+        <section
+          style={{
+            backgroundColor: 'var(--surface)',
+            borderColor: 'var(--border)',
+          }}
+          className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-6 space-y-5"
+        >
+          <div className="space-y-1">
+            <h2 className="font-serif text-xl font-bold text-[var(--ink)] flex items-center gap-2">
+              <Lock className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
+              Mandatory Consent & Submission Gate
+            </h2>
+            <p className="text-xs text-[var(--ink-2)]">
+              Scholaris never submits externally without your explicit digital signature.
+            </p>
+          </div>
+
+          {screenshotUrl && (
+            <div className="rounded-md border border-[var(--border)] overflow-hidden">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={screenshotUrl}
+                alt="Portal preview snapshot"
+                className="w-full h-48 object-cover object-top"
+              />
+            </div>
+          )}
+
+          {submissionStatus && (
+            <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-xs font-mono text-[var(--ink-2)] space-y-1">
+              <p>Submission Status: {submissionStatus.status}</p>
+              {submissionStatus.confirmationCode && (
+                <p>Confirmation Code: {submissionStatus.confirmationCode}</p>
+              )}
+            </div>
+          )}
+
+          {!isApproved ? (
+            <form onSubmit={handleApprove} className="space-y-4">
+              <label className="flex items-start gap-2.5 text-xs text-[var(--ink-2)] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={consentChecked}
+                  onChange={(e) => setConsentChecked(e.target.checked)}
+                  className="mt-0.5"
+                />
+                <span>
+                  I have reviewed every mapped field, source tag, and draft above and authorize Scholaris to submit this application on my behalf.
+                </span>
+              </label>
+
+              <div>
+                <label
+                  htmlFor="consent-sig"
+                  className="block text-xs font-mono font-semibold text-[var(--ink-2)] mb-1"
+                >
+                  Digital Signature (Full Name)
+                </label>
+                <input
+                  id="consent-sig"
+                  type="text"
+                  value={consentSignature}
+                  onChange={(e) => setConsentSignature(e.target.value)}
+                  placeholder="Type your full legal name"
+                  style={{
+                    backgroundColor: 'var(--bg)',
+                    borderColor: 'var(--border)',
+                    color: 'var(--ink)',
+                  }}
+                  className="w-full min-h-[42px] px-3.5 rounded-md border text-sm"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={Boolean(busyAction) || !review.canAuthorizeSubmission}
+                style={{
+                  backgroundColor: 'var(--primary)',
+                  color: 'var(--on-primary)',
+                }}
+                className="w-full min-h-[44px] px-5 rounded-md text-sm font-bold cursor-pointer hover:opacity-90 disabled:opacity-50"
+              >
+                {busyAction === 'approve'
+                  ? 'Recording Consent…'
+                  : 'Sign Digital Consent'}
+              </button>
+            </form>
+          ) : (
+            <div className="space-y-3">
+              <p className="rounded-md border border-emerald-600/35 bg-emerald-600/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                Consent signed. You may now execute final portal submission.
+              </p>
+              <button
+                type="button"
+                disabled={Boolean(busyAction) || isSubmitted}
+                onClick={() => void handleSubmit()}
+                style={{
+                  backgroundColor: 'var(--primary)',
+                  color: 'var(--on-primary)',
+                }}
+                className="w-full min-h-[44px] px-5 rounded-md text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 disabled:opacity-50"
+              >
+                <Send className="w-4 h-4" aria-hidden="true" />
+                {isSubmitted ? 'Application Submitted' : 'Submit Approved Application'}
+              </button>
+            </div>
+          )}
+        </section>
+      </div>
+    </div>
+  );
+}
