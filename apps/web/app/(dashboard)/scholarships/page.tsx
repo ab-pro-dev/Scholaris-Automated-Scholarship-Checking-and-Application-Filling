@@ -128,8 +128,11 @@ function ScholarshipsWorkspaceContent() {
       setUrlInput('');
       setTitleInput('');
       await loadScholarships();
-      setExpandedId(created.id);
-      setStatusMessage(`Ingested "${created.title}".`);
+      const scholarship = created.scholarship;
+      if (scholarship?.id) {
+        setExpandedId(scholarship.id);
+      }
+      setStatusMessage(`Ingested "${scholarship?.title || trimmed}".`);
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to analyze scholarship URL.'

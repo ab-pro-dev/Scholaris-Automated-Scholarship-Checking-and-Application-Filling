@@ -43,15 +43,23 @@ export function listScholarships() {
   return authenticatedFetch<ScholarshipItem[]>('/api/v1/scholarships');
 }
 
+export interface AnalyzeScholarshipResponse {
+  scholarship: ScholarshipItem;
+  isExisting: boolean;
+}
+
 export function analyzeScholarship(input: {
   url: string;
   title?: string;
   providerName?: string;
 }) {
-  return authenticatedFetch<ScholarshipItem>('/api/v1/scholarships/analyze', {
-    method: 'POST',
-    body: JSON.stringify(input),
-  });
+  return authenticatedFetch<AnalyzeScholarshipResponse>(
+    '/api/v1/scholarships/analyze',
+    {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }
+  );
 }
 
 export function verifyScholarship(id: string) {

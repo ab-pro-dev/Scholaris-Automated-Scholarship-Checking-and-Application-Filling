@@ -49,3 +49,6 @@ Thumbs.db
 tmp/
 temp/
 coverage/
+
+# Bruno local API collection
+bruno/
