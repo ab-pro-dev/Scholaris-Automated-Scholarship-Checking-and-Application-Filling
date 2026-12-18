@@ -4,46 +4,64 @@ import {
 } from '@/lib/auth-client';
 
 export interface FieldMappingItem {
-  id: string;
-  fieldName?: string;
-  fieldLabel?: string | null;
-  portalSelector?: string | null;
+  fieldId: string;
+  fieldKey?: string;
+  label?: string | null;
   fieldType?: string | null;
   mappedValue?: string | null;
   sourceType?: 'PROFILE' | 'DOCUMENT' | 'USER_INPUT' | 'AI_DRAFT' | string | null;
-  confidenceScore?: number | null;
+  confidence?: number | null;
   isRequired?: boolean;
+  isResolved?: boolean;
+}
+
+export interface ReviewSectionItem {
+  sectionName?: string;
+  name?: string;
+  pageNumber?: number;
+  fields: FieldMappingItem[];
 }
 
 export interface MissingInfoItem {
   id: string;
-  fieldName: string;
-  questionPrompt?: string | null;
-  isMandatory?: boolean;
+  prompt?: string | null;
+  category?: string | null;
+  fieldId?: string | null;
+  fieldLabel?: string | null;
   isResolved?: boolean;
   userResponse?: string | null;
 }
 
 export interface ApplicationReviewData {
-  application: DashboardApplicationItem & {
-    userApprovedAt?: string | null;
-    submittedAt?: string | null;
-    submissionProofUrl?: string | null;
-    portalScreenshotUrl?: string | null;
-    scholarship?: {
-      id: string;
-      title: string;
-      url?: string;
-      provider?: string | null;
-      providerName?: string | null;
-      verificationStatus?: string | null;
-    };
+  applicationId: string;
+  status: string;
+  userApprovedAt?: string | null;
+  submittedAt?: string | null;
+  scholarship?: {
+    id: string;
+    title: string;
+    providerName?: string | null;
+    websiteUrl?: string | null;
+    applicationUrl?: string | null;
+    deadline?: string | null;
+    fundingType?: string | null;
   };
-  fieldMappings: FieldMappingItem[];
-  missingInformation: MissingInfoItem[];
-  canAuthorizeSubmission: boolean;
-  unresolvedCount: number;
   previewScreenshotUrl?: string | null;
+  summary: {
+    totalFieldsCount: number;
+    filledFieldsCount: number;
+    unresolvedCount: number;
+    missingCount: number;
+    canAuthorizeSubmission: boolean;
+    completionPercentage: number;
+  };
+  sections: ReviewSectionItem[];
+  attachedDocuments?: Array<{
+    id?: string;
+    name?: string;
+    category?: string;
+  }>;
+  unresolvedMissingItems: MissingInfoItem[];
 }
 
 export interface SubmissionStatusData {

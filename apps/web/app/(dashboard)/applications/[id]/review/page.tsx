@@ -73,14 +73,15 @@ export default function ApplicationReviewPage() {
       const data = await getApplicationReview(applicationId);
       setReview(data);
 
+      const allFields = (data.sections || []).flatMap((s) => s.fields || []);
       const nextFieldDrafts: Record<string, string> = {};
-      for (const f of data.fieldMappings || []) {
-        nextFieldDrafts[f.id] = f.mappedValue || '';
+      for (const f of allFields) {
+        nextFieldDrafts[f.fieldId] = f.mappedValue || '';
       }
       setFieldDrafts(nextFieldDrafts);
 
       const nextMissingDrafts: Record<string, string> = {};
-      for (const m of data.missingInformation || []) {
+      for (const m of data.unresolvedMissingItems || []) {
         nextMissingDrafts[m.id] = m.userResponse || '';
       }
       setMissingDrafts(nextMissingDrafts);
@@ -261,11 +262,10 @@ export default function ApplicationReviewPage() {
     );
   }
 
-  const app = review.application;
-  const isApproved = Boolean(app.userApprovedAt);
-  const isSubmitted = app.status === 'SUBMITTED';
-  const screenshotUrl =
-    review.previewScreenshotUrl || app.portalScreenshotUrl || null;
+  const isApproved = Boolean(review.userApprovedAt);
+  const isSubmitted = review.status === 'SUBMITTED';
+  const screenshotUrl = review.previewScreenshotUrl || null;
+  const allMappedFields = (review.sections || []).flatMap((s) => s.fields || []);
 
   return (
     <div className="space-y-6">
@@ -280,10 +280,10 @@ export default function ApplicationReviewPage() {
             Back to Applications
           </Link>
           <h1 className="font-serif text-3xl font-bold tracking-tight text-[var(--ink)]">
-            {app.scholarship?.title || 'Application Review'}
+            {review.scholarship?.title || 'Application Review'}
           </h1>
           <p className="text-xs font-mono text-[var(--ink-muted)]">
-            Status: {app.status} · Unresolved Mandatory Items: {review.unresolvedCount}
+            Status: {review.status} · Unresolved Mandatory Items: {review.summary?.unresolvedCount ?? 0}
           </p>
         </div>
 
@@ -323,7 +323,7 @@ export default function ApplicationReviewPage() {
       )}
 
       {/* Missing Information Queue */}
-      {review.missingInformation && review.missingInformation.length > 0 && (
+      {review.unresolvedMissingItems && review.unresolvedMissingItems.length > 0 && (
         <section
           style={{
             backgroundColor: 'var(--surface)',
@@ -335,17 +335,17 @@ export default function ApplicationReviewPage() {
             Missing Information Queue
           </h2>
           <div className="space-y-3">
-            {review.missingInformation.map((item) => (
+            {review.unresolvedMissingItems.map((item) => (
               <div
                 key={item.id}
                 className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-2"
               >
                 <div className="flex items-center justify-between gap-2">
                   <p className="font-serif text-sm font-bold text-[var(--ink)]">
-                    {item.questionPrompt || item.fieldName}
+                    {item.prompt || item.fieldLabel || 'Additional Information'}
                   </p>
                   <span className="text-[11px] font-mono font-bold text-[var(--accent-ink)]">
-                    {item.isResolved ? 'RESOLVED' : item.isMandatory ? 'MANDATORY' : 'OPTIONAL'}
+                    {item.isResolved ? 'RESOLVED' : 'MANDATORY'}
                   </span>
                 </div>
                 <div className="flex flex-col sm:flex-row gap-2">
@@ -396,15 +396,15 @@ export default function ApplicationReviewPage() {
           </h2>
         </div>
 
-        {!review.fieldMappings || review.fieldMappings.length === 0 ? (
+        {allMappedFields.length === 0 ? (
           <div className="p-6 text-sm text-[var(--ink-2)]">
             No portal fields mapped yet. Click <strong>Run AI Field Match</strong> above once portal fields are detected.
           </div>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
-            {review.fieldMappings.map((field) => (
+            {allMappedFields.map((field) => (
               <div
-                key={field.id}
+                key={field.fieldId}
                 className="p-5 flex flex-col lg:flex-row lg:items-center gap-3 justify-between"
               >
                 <div className="space-y-1 min-w-[14rem]">
@@ -418,18 +418,18 @@ export default function ApplicationReviewPage() {
                     </span>
                   </div>
                   <p className="font-serif text-sm font-bold text-[var(--ink)]">
-                    {field.fieldLabel || field.fieldName || 'Portal Field'}
+                    {field.label || field.fieldKey || 'Portal Field'}
                   </p>
                 </div>
 
                 <div className="flex flex-1 gap-2">
                   <input
                     type="text"
-                    value={fieldDrafts[field.id] ?? ''}
+                    value={fieldDrafts[field.fieldId] ?? ''}
                     onChange={(e) =>
                       setFieldDrafts((prev) => ({
                         ...prev,
-                        [field.id]: e.target.value,
+                        [field.fieldId]: e.target.value,
                       }))
                     }
                     style={{
@@ -442,7 +442,7 @@ export default function ApplicationReviewPage() {
                   <button
                     type="button"
                     disabled={Boolean(busyAction)}
-                    onClick={() => void handleSaveField(field.id)}
+                    onClick={() => void handleSaveField(field.fieldId)}
                     className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer"
                   >
                     <Save className="w-3.5 h-3.5" aria-hidden="true" />
@@ -652,7 +652,7 @@ export default function ApplicationReviewPage() {
 
               <button
                 type="submit"
-                disabled={Boolean(busyAction) || !review.canAuthorizeSubmission}
+                disabled={Boolean(busyAction) || !review.summary?.canAuthorizeSubmission}
                 style={{
                   backgroundColor: 'var(--primary)',
                   color: 'var(--on-primary)',
