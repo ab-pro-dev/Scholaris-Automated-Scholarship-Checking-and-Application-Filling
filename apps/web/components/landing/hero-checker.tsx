@@ -3,6 +3,7 @@
 import React, { useRef, useState } from 'react';
 import Link from 'next/link';
 import { getStoredAccessToken } from '@/lib/auth-client';
+import { TurnstileWidget } from '@/components/security/turnstile-widget';
 import {
   AlertTriangle,
   ArrowRight,
@@ -97,6 +98,8 @@ export function HeroChecker() {
   const [isChecking, setIsChecking] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pasteSuccess, setPasteSuccess] = useState(false);
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [clipboardHint, setClipboardHint] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const abortRef = useRef<AbortController | null>(null);
@@ -179,7 +182,10 @@ export function HeroChecker() {
       const response = await fetch(`${API_BASE_URL}/api/v1/scholarships/check-public`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: normalized }),
+        body: JSON.stringify({
+          url: normalized,
+          turnstileToken: turnstileToken || undefined,
+        }),
         signal: controller.signal,
       });
 
@@ -195,6 +201,8 @@ export function HeroChecker() {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
       }
+      setTurnstileToken('');
+      setTurnstileReset((n) => n + 1);
       const message =
         err instanceof Error && err.message && err.message !== 'Failed to fetch'
           ? err.message
@@ -313,6 +321,13 @@ export function HeroChecker() {
       {clipboardHint && (
         <p className="text-xs text-[var(--ink-muted)] px-1">{clipboardHint}</p>
       )}
+
+      <TurnstileWidget
+        onVerify={(token) => setTurnstileToken(token)}
+        onExpire={() => setTurnstileToken('')}
+        resetSignal={turnstileReset}
+        className="flex justify-center"
+      />
 
       {errorMessage && (
         <div

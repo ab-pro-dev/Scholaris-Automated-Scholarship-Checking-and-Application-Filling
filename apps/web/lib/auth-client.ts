@@ -56,7 +56,11 @@ async function postAuth<T>(path: string, body: unknown): Promise<T> {
   return payload.data;
 }
 
-export function loginWithEmail(input: { email: string; password: string }) {
+export function loginWithEmail(input: {
+  email: string;
+  password: string;
+  turnstileToken?: string;
+}) {
   return postAuth<AuthSessionPayload>('/api/v1/auth/login', input);
 }
 
@@ -65,6 +69,7 @@ export function registerWithEmail(input: {
   lastName: string;
   email: string;
   password: string;
+  turnstileToken?: string;
 }) {
   return postAuth<AuthSessionPayload>('/api/v1/auth/register', input);
 }

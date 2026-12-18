@@ -4,6 +4,7 @@ import { ScholarshipService, ListScholarshipsQuery } from './scholarship.service
 import { ScholarshipFetcherService } from './scholarship-fetcher.service.js';
 import { ScholarshipVerificationService } from './scholarship-verification.service.js';
 import { checkPublicScholarshipUrl } from './public-scholarship-check.js';
+import { verifyTurnstileToken } from '../../lib/turnstile.js';
 import { ScholarshipRequirementsService } from './scholarship-requirements.service.js';
 import { EligibilityMatcherService } from './eligibility-matcher.service.js';
 import { AIAuditService } from '../ai/ai-audit.service.js';
@@ -99,6 +100,8 @@ export class ScholarshipController {
    */
   checkPublicUrl = async (request: FastifyRequest, reply: FastifyReply) => {
     const { url } = analyzeScholarshipSchema.pick({ url: true }).parse(request.body);
+    const rawBody = request.body as { turnstileToken?: string } | undefined;
+    await verifyTurnstileToken(rawBody?.turnstileToken, request.ip);
     const fetcher =
       (request.server as any).scholarshipFetcherService || new ScholarshipFetcherService();
     const data = await checkPublicScholarshipUrl(url, fetcher);

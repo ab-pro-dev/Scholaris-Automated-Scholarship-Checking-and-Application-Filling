@@ -6,6 +6,7 @@ import {
   googleAuthSchema,
 } from '@scholaris/validation';
 import { AuthService } from './auth.service.js';
+import { verifyTurnstileToken } from '../../lib/turnstile.js';
 
 export class AuthController {
   private getService(request: FastifyRequest): AuthService {
@@ -14,6 +15,7 @@ export class AuthController {
 
   register = async (request: FastifyRequest, reply: FastifyReply) => {
     const input = registerSchema.parse(request.body);
+    await verifyTurnstileToken(input.turnstileToken, request.ip);
     const service = this.getService(request);
     const result = await service.register(input);
     return reply.status(201).send({
@@ -24,6 +26,7 @@ export class AuthController {
 
   login = async (request: FastifyRequest, reply: FastifyReply) => {
     const input = loginSchema.parse(request.body);
+    await verifyTurnstileToken(input.turnstileToken, request.ip);
     const service = this.getService(request);
     const result = await service.login(input);
     return reply.status(200).send({

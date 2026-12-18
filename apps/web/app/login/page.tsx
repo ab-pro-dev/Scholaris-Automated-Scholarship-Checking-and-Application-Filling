@@ -6,6 +6,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, Loader2 } from 'lucide-react';
 import { AuthShell } from '@/components/auth/auth-shell';
 import { GoogleOAuthButton } from '@/components/auth/google-oauth-button';
+import { TurnstileWidget } from '@/components/security/turnstile-widget';
 import {
   AuthSessionPayload,
   loginWithEmail,
@@ -26,6 +27,8 @@ function LoginFormContent() {
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const [turnstileReset, setTurnstileReset] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -46,9 +49,15 @@ function LoginFormContent() {
 
     setIsSubmitting(true);
     try {
-      const session = await loginWithEmail({ email: trimmedEmail, password });
+      const session = await loginWithEmail({
+        email: trimmedEmail,
+        password,
+        turnstileToken: turnstileToken || undefined,
+      });
       handleAuthenticated(session);
     } catch (err) {
+      setTurnstileToken('');
+      setTurnstileReset((n) => n + 1);
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to sign in. Please try again.'
       );
@@ -130,6 +139,12 @@ function LoginFormContent() {
             className="w-full min-h-[44px] px-3.5 rounded-md border text-sm placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
           />
         </div>
+
+        <TurnstileWidget
+          onVerify={(token) => setTurnstileToken(token)}
+          onExpire={() => setTurnstileToken('')}
+          resetSignal={turnstileReset}
+        />
 
         {errorMessage && (
           <p
