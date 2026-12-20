@@ -76,14 +76,17 @@ html.dark {
   min-height: calc(100dvh - 4rem);
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  padding: 2.5rem 0 4.5rem;
+  padding: 3.5rem 0 4.5rem;
   border-bottom: 1px solid var(--border);
   background: radial-gradient(
     circle at 50% 24%,
     color-mix(in srgb, #F59E0B 15.4%, transparent),
     transparent 65%
   ), var(--bg);
+}
+
+.hero-verify-band > div {
+  margin-block: auto;
 }
 
 .hls-v2 {

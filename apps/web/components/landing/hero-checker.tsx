@@ -217,11 +217,9 @@ export function HeroChecker() {
   };
 
   const verdict = result ? getVerdictTheme(result.status) : null;
-  const clampedScore = result
-    ? Math.max(0, Math.min(100, Math.round(result.confidenceScore)))
-    : 0;
-  const circumference = 251.2;
-  const strokeOffset = circumference - (clampedScore / 100) * circumference;
+  const isPageNotFound = Boolean(
+    result && !result.checks.pageFetched && /\b404\b/i.test(result.summary)
+  );
 
   const targetScholarshipPath = result
     ? `/scholarships?url=${encodeURIComponent(result.url)}`
@@ -349,80 +347,34 @@ export function HeroChecker() {
           verdict?.borderClass ?? ''
         } ${isChecking ? 'opacity-60 pointer-events-none' : ''}`}
       >
-        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
-          <div className="flex items-start gap-4">
-            <div className="shrink-0">
-              <span className="sr-only">Trust score {clampedScore} out of 100.</span>
-              <svg className="w-20 h-20" viewBox="0 0 100 100" aria-hidden="true">
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  stroke="rgba(148, 163, 184, 0.25)"
-                  strokeWidth="10"
-                />
-                <circle
-                  cx="50"
-                  cy="50"
-                  r="40"
-                  fill="none"
-                  stroke={verdict?.ringStroke}
-                  strokeWidth="10"
-                  strokeDasharray={circumference}
-                  strokeDashoffset={strokeOffset}
-                  strokeLinecap="round"
-                  transform="rotate(-90 50 50)"
-                  className="transition-all duration-300 ease-out"
-                />
-                <text
-                  x="50"
-                  y="51"
-                  textAnchor="middle"
-                  fontSize="21"
-                  fontWeight="700"
-                  fill="currentColor"
-                  className="text-[var(--ink)] tabular-nums"
-                >
-                  {clampedScore}
-                </text>
-                <text
-                  x="50"
-                  y="67"
-                  textAnchor="middle"
-                  fontSize="10"
-                  fontWeight="600"
-                  fill="currentColor"
-                  className="text-[var(--ink-muted)] tabular-nums"
-                >
-                  / 100
-                </text>
-              </svg>
-            </div>
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-mono font-bold ${verdict?.badgeClass}`}
+            >
+              {result.status === 'VERIFIED' && (
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {result.status === 'UNCERTAIN' && (
+                <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {result.status === 'SUSPICIOUS' && (
+                <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
+              )}
+              {verdict?.label}
+            </span>
+            {isPageNotFound && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded border border-amber-600/40 bg-amber-600/10 text-amber-800 dark:text-amber-300 text-xs font-mono font-bold">
+                HTTP 404 · Page Not Found
+              </span>
+            )}
+            <span className="font-mono text-xs text-[var(--ink-muted)] truncate max-w-[320px]">
+              {result.domain}
+            </span>
+          </div>
 
-            <div className="min-w-0 space-y-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <span
-                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded text-xs font-mono font-bold ${verdict?.badgeClass}`}
-                >
-                  {result.status === 'VERIFIED' && (
-                    <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  {result.status === 'UNCERTAIN' && (
-                    <AlertTriangle className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  {result.status === 'SUSPICIOUS' && (
-                    <ShieldAlert className="w-3.5 h-3.5" aria-hidden="true" />
-                  )}
-                  {verdict?.label}
-                </span>
-                <span className="font-mono text-xs text-[var(--ink-muted)] truncate max-w-[280px]">
-                  {result.domain}
-                </span>
-              </div>
-
-              <h2 className="font-serif text-xl font-bold text-[var(--ink)] leading-snug">
-                {result.title}
+          <h2 className="font-serif text-xl font-bold text-[var(--ink)] leading-snug">
+            {result.title}
               </h2>
               <p className="text-sm text-[var(--ink-2)] leading-relaxed max-w-[58ch] [text-wrap:pretty]">
                 {result.summary}
@@ -435,8 +387,6 @@ export function HeroChecker() {
                 </p>
               )}
             </div>
-          </div>
-        </div>
 
         {result.status === 'UNCERTAIN' && (
           <p className="rounded-md border border-amber-600/30 bg-amber-600/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
@@ -454,29 +404,33 @@ export function HeroChecker() {
           <div className="flex flex-wrap items-center gap-2 text-xs font-mono text-[var(--ink-2)]">
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
               <Globe className="w-3.5 h-3.5" aria-hidden="true" />
-              {DOMAIN_CATEGORY_LABELS[result.domainCategory]}
+              Domain: {DOMAIN_CATEGORY_LABELS[result.domainCategory]}
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
-              {result.checks.https ? 'HTTPS Verified' : 'Non-HTTPS'}
+              HTTPS: {result.checks.https ? 'Verified' : 'Missing'}
             </span>
-            {result.checks.ssrfSafe && (
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
-                SSRF Safe
-              </span>
-            )}
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
+              Page:{' '}
               {result.checks.pageFetched
                 ? 'Live Page Scanned'
-                : 'Host Check Only (Page Unreachable)'}
+                : isPageNotFound
+                ? '404 Not Found'
+                : 'Unreachable (Host Check Only)'}
             </span>
-            {result.scamFlags.map((flag) => (
-              <span
-                key={flag}
-                className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-300 font-bold"
-              >
-                Flag: {formatScamFlag(flag)}
+            {result.scamFlags.length === 0 ? (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
+                Scam Phrases: None Detected
               </span>
-            ))}
+            ) : (
+              result.scamFlags.map((flag) => (
+                <span
+                  key={flag}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-300 font-bold"
+                >
+                  Scam Phrase: {formatScamFlag(flag)}
+                </span>
+              ))
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">

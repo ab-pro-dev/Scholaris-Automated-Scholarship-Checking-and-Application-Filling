@@ -8,6 +8,7 @@ interface TurnstileApi {
     options: {
       sitekey: string;
       theme?: 'light' | 'dark' | 'auto';
+      appearance?: 'always' | 'execute' | 'interaction-only';
       callback: (token: string) => void;
       'expired-callback'?: () => void;
       'error-callback'?: () => void;
@@ -66,6 +67,7 @@ export function TurnstileWidget({
       widgetIdRef.current = api.render(el, {
         sitekey: siteKey,
         theme: isDark ? 'dark' : 'light',
+        appearance: 'interaction-only',
         callback: (token) => onVerifyRef.current(token),
         'expired-callback': () => onExpireRef.current?.(),
         'error-callback': () => onExpireRef.current?.(),
