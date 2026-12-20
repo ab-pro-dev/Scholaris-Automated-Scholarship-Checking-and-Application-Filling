@@ -1,3 +1,4 @@
+import { z } from 'zod';
 import { FastifyReply, FastifyRequest } from 'fastify';
 import {
   createApplicationSchema,
@@ -96,6 +97,16 @@ export class ApplicationController {
     });
   };
 
+  fillApplication = async (
+    request: FastifyRequest<{ Params: { id: string }; Body: unknown }>,
+    reply: FastifyReply
+  ) => {
+    const id = z.string().uuid().parse(request.params.id);
+    z.object({}).strict().parse(request.body ?? {});
+    const data = await this.getAppService(request).fillApplication(request.user.sub, id);
+    return reply.status(202).send({ success: true, data });
+  };
+
   getApplicationReview = async (
     request: FastifyRequest<{ Params: { id: string } }>,
     reply: FastifyReply
@@ -105,6 +116,7 @@ export class ApplicationController {
     const service = this.getAppService(request);
 
     const review = await service.getApplicationReview(userId, id);
+    reply.header('Cache-Control', 'private, no-store');
     return reply.status(200).send({
       success: true,
       data: review,

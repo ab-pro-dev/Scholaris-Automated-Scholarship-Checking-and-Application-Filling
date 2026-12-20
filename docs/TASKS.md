@@ -491,6 +491,21 @@ Tasks must be executed sequentially following their defined dependencies.
 ## TASK-039 — Application automation (P06)
 
 ### TASK-039A: Connect application creation to form extraction
-- **Status** In Progress. Implementation and offline checks passed. Live integration and visual review are pending.
+- **Status** Completed. Disposable database, Redis, browser fixture and review-page checks passed locally.
 - Reserve one extraction for a student's new or empty draft, preserve existing fields and report queue failures. Save field definitions without filling or submitting anything.
 - Verify concurrent starts with disposable PostgreSQL and Redis, then process the queued payload against a Chromium fixture. Check preparing and manual action states on the review page.
+
+### TASK-039B: Match extracted form fields to student data
+- **Status** Completed. Automatic matching, manual answers and browser progress checks passed locally.
+- Match completed extractions against the owner's profile and document metadata. Keep external AI matching student-initiated. Ask for unresolved required answers and preserve edits during rematching.
+- Keep the PostgreSQL, Redis and Chromium fixture in CI and check matching status and prompts in a browser.
+
+### TASK-039C: Preview reviewed answers and track progress
+- **Status** Completed for single-page private previews. Local integration, browser checks, builds and type checks passed.
+- Queue only owned, ready applications. Enter answers offline, show progress and return the private preview for review. Require another preview after edits.
+- The preview session closes without saving or submitting to the remote portal. TASK-039D verifies the reviewed form in the separate submission session.
+
+### TASK-039D: Verify reviewed answers before final submission
+- **Status** Completed for supported single-page forms. Verified with local portal fixtures only.
+- Bind explicit consent to the latest verified preview. Restore answers and files offline in a new browser context. Compare the resulting controls, file contents, destination and submit action with that preview.
+- Recheck consent, job ownership, expiration and live controls before the click. Require a fresh signature on a pre-click failure. Never replay an uncertain click.

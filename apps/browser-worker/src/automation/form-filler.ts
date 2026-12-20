@@ -246,7 +246,8 @@ export class FormFiller {
           }
 
           await el.scrollIntoViewIfNeeded().catch(() => {});
-          await el.click().catch(() => {});
+          // Playwright fills editable controls directly. A click could activate
+          // a button if the portal replaced an input since extraction.
           await el.fill(field.value);
 
           // Synthetic event dispatch for reactive SPAs (React, Vue, Angular)
@@ -298,7 +299,8 @@ export class FormFiller {
         if (count > 0) {
           const el = loc.first();
           await el.scrollIntoViewIfNeeded().catch(() => {});
-          await el.click().catch(() => {});
+          // Playwright fills editable controls directly. A click could activate
+          // a button if the portal replaced an input since extraction.
           await el.fill(field.value);
 
           await el.dispatchEvent('input').catch(() => {});

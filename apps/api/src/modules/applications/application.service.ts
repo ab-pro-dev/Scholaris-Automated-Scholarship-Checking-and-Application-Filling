@@ -1,3 +1,4 @@
+import { S3Service } from '../documents/s3.service.js';
 import { isIP } from 'node:net';
 import { isPrivateOrReservedIp } from '../scholarships/ssrf-validator.js';
 import { PrismaClient, Prisma } from '@scholaris/database';
@@ -77,6 +78,66 @@ export class ApplicationService {
     return { ...application, extractionJobId: job.id };
   }
 
+  private applicationUrl(scholarship: { applicationUrl: string | null; websiteUrl: string }) {
+    const targetUrl = scholarship.applicationUrl || scholarship.websiteUrl;
+    const { parsedUrl } = validateSafeExternalUrl(targetUrl);
+    const host = parsedUrl?.hostname.replace(/^\[|\]$/g, '') ?? '';
+    if (!parsedUrl || parsedUrl.username || parsedUrl.password ||
+        !['', '80', '443', '8080', '8443'].includes(parsedUrl.port) ||
+        (isIP(host) ? isPrivateOrReservedIp(host) : !host.includes('.'))) {
+      throw new AppError('The scholarship has no safe application URL.', 400, 'INVALID_APPLICATION_URL');
+    }
+
+    return targetUrl;
+  }
+
+  async fillApplication(userId: string, applicationId: string) {
+    const application = await this.getApplication(userId, applicationId);
+    if (!['READY_FOR_REVIEW', 'AWAITING_APPROVAL'].includes(application.status) ||
+        application.scholarship.verificationStatus === 'SUSPICIOUS' ||
+        application.missingInformation.some(q => !q.isResolved) ||
+        !application.fieldMappings.some(m => m.mappedValue.trim()) ||
+        application.fields.some(f => f.isRequired &&
+          !application.fieldMappings.some(m => m.fieldId === f.id && m.mappedValue.trim())) ||
+        application.fieldMappings.some(m => m.field.applicationId !== applicationId ||
+          (m.sourceType === 'AI_DRAFT' && m.mappedValue && !m.isEditedByUser))) {
+      throw new AppError('Review all required answers and confirm any draft essays first.', 409, 'FILL_NOT_READY');
+    }
+    const targetUrl = this.applicationUrl(application.scholarship);
+    const job = await this.prisma.$transaction(async tx => {
+      const claim = await tx.application.updateMany({
+        where: {
+          id: applicationId, userId, status: application.status, updatedAt: application.updatedAt,
+          scholarship: { verificationStatus: { not: 'SUSPICIOUS' } },
+          missingInformation: { none: { isResolved: false } },
+        },
+        data: { status: 'PREPARING', userApprovedAt: null },
+      });
+      if (!claim.count) throw new AppError('Refresh before preparing this form.', 409, 'FILL_CONFLICT');
+      return tx.automationJob.create({ data: { applicationId, type: 'FILL_FORM', status: 'QUEUED' } });
+    });
+
+    const queued = await enqueueAutomationJob({
+      jobId: job.id, type: 'FILL_FORM', applicationId, userId, targetUrl,
+    }).catch(() => false);
+    if (!queued) {
+      const cancelled = await this.prisma.$transaction(async tx => {
+        const result = await tx.automationJob.updateMany({
+          where: { id: job.id, status: 'QUEUED' },
+          data: { status: 'FAILED', errorLog: 'Preview queue unavailable.' },
+        });
+        if (!result.count) return false;
+        await tx.application.updateMany({
+          where: { id: applicationId, userId, status: 'PREPARING' },
+          data: { status: 'READY_FOR_REVIEW' },
+        });
+        return true;
+      });
+      if (cancelled) throw new AppError('Preview queue unavailable. Please retry.', 503, 'FILL_QUEUE_UNAVAILABLE');
+    }
+    return { applicationId, jobId: job.id, status: 'PREPARING' };
+  }
+
   private async reserveExtraction(tx: Prisma.TransactionClient, userId: string, scholarshipId: string) {
     const scholarship = await tx.scholarship.findUnique({ where: { id: scholarshipId } });
     if (!scholarship) throw new NotFoundError('Scholarship not found');
@@ -93,15 +154,7 @@ export class ApplicationService {
       return { application: existing, job: null };
     }
 
-    const targetUrl = scholarship.applicationUrl || scholarship.websiteUrl;
-    const { parsedUrl } = validateSafeExternalUrl(targetUrl);
-    const host = parsedUrl?.hostname.replace(/^\[|\]$/g, '') ?? '';
-    if (!parsedUrl || parsedUrl.username || parsedUrl.password ||
-        !['', '80', '443', '8080', '8443'].includes(parsedUrl.port) ||
-        (isIP(host) ? isPrivateOrReservedIp(host) : !host.includes('.'))) {
-      throw new AppError('The scholarship has no safe application URL.', 400, 'INVALID_APPLICATION_URL');
-    }
-
+    const targetUrl = this.applicationUrl(scholarship);
     const application = existing
       ? await tx.application.update({
           where: { id: existing.id, userId, status: 'DRAFT' },
@@ -138,6 +191,17 @@ export class ApplicationService {
         applicationDocuments: {
           include: { document: true },
         },
+        automationJobs: {
+          where: { OR: [{ type: 'EXTRACT_FORM', status: 'COMPLETED' }, { type: 'FILL_FORM' }] },
+          select: {
+            id: true, type: true, status: true, createdAt: true,
+            browserSessions: {
+              where: { sessionStatus: 'COMPLETED' }, take: 1,
+              select: { lastScreenshotUrl: true },
+            },
+          },
+          orderBy: { createdAt: 'desc' },
+        },
         browserSessions: {
           orderBy: { createdAt: 'desc' },
           take: 1,
@@ -156,9 +220,19 @@ export class ApplicationService {
     return application;
   }
 
-  /**
-   * Prepares complete application review data for the pre-submission review screen (TASK-027).
-   */
+  // A legacy screenshot has no binding to the answers or uploaded bytes.
+  private previewState(application: Awaited<ReturnType<ApplicationService['getApplication']>>) {
+    const jobs = application.automationJobs ?? [];
+    const fill = jobs.find(job => job.type === 'FILL_FORM');
+    const key = fill?.browserSessions[0]?.lastScreenshotUrl;
+    const prefix = `previews/${application.userId}/${application.id}/${fill?.id}-`;
+    const stale = fill?.status === 'COMPLETED' &&
+      (!key?.startsWith(prefix) || !/^[a-f0-9]{64}\.jpg$/.test(key.slice(prefix.length)) ||
+        application.fieldMappings.some(m => m.updatedAt > fill.createdAt) ||
+        application.scholarship.updatedAt > fill.createdAt);
+    return { fill, key, stale, ready: fill?.status === 'COMPLETED' && !stale };
+  }
+
   async getApplicationReview(userId: string, applicationId: string): Promise<ApplicationReviewDTO> {
     const application = await this.getApplication(userId, applicationId);
 
@@ -233,12 +307,25 @@ export class ApplicationService {
       (m: any) => m.mappedValue && m.mappedValue.trim().length > 0
     ).length;
 
+    const { fill, key, stale, ready } = this.previewState(application);
+    let previewScreenshotUrl = fill ? null : application.browserSessions[0]?.lastScreenshotUrl || null;
+    if (ready && key) {
+      try {
+        const image = await new S3Service().getObjectBuffer(key);
+        previewScreenshotUrl = 'data:image/jpeg;base64,' + image.toString('base64');
+      } catch {
+        // The application and its editable fields must remain available during storage outages.
+        previewScreenshotUrl = null;
+      }
+    }
     const totalCount = application.fields.length;
     const unresolvedCount = unresolvedMissingItems.length;
 
     return {
       applicationId: application.id,
       status: application.status,
+      matchingPending: application.status === 'DRAFT' && totalCount > 0 &&
+        Boolean(application.automationJobs?.some(job => job.type === 'EXTRACT_FORM')) && application.scholarship.verificationStatus !== 'SUSPICIOUS',
       userApprovedAt: application.userApprovedAt?.toISOString() || null,
       submittedAt: application.submittedAt?.toISOString() || null,
       scholarship: {
@@ -250,13 +337,15 @@ export class ApplicationService {
         deadline: application.scholarship.deadline?.toISOString() || null,
         fundingType: application.scholarship.fundingType,
       },
-      previewScreenshotUrl: application.browserSessions[0]?.lastScreenshotUrl || null,
+      previewJobId: ready && previewScreenshotUrl ? fill?.id : undefined,
+      fillStatus: stale ? 'STALE' : fill?.status ?? null,
+      previewScreenshotUrl,
       summary: {
         totalFieldsCount: totalCount,
         filledFieldsCount: filledCount,
         unresolvedCount,
         missingCount: unresolvedCount,
-        canAuthorizeSubmission: unresolvedCount === 0 && (
+        canAuthorizeSubmission: ready && Boolean(previewScreenshotUrl) && unresolvedCount === 0 && (
           application.status === 'READY_FOR_REVIEW' ||
           (application.status === 'AWAITING_APPROVAL' && !isSubmissionApprovalFresh(application.userApprovedAt))
         ),
@@ -357,7 +446,16 @@ export class ApplicationService {
     applicationId: string,
     input: UpdateFieldMappingInput
   ) {
-    await this.getApplication(userId, applicationId); // ownership check
+    const application = await this.getApplication(userId, applicationId);
+    const field = application.fields.find(f => f.id === input.fieldId);
+    if (!field) throw new NotFoundError('Field not found for this application');
+    if (application.status === 'PREPARING' || application.status === 'SUBMITTING' ||
+        application.status === 'SUBMITTED' || application.status === 'AWAITING_APPROVAL') {
+      throw new AppError('This application is locked for editing.', 409, 'APPLICATION_LOCKED');
+    }
+    if (field.isRequired && !input.mappedValue.trim()) {
+      throw new AppError('Required fields cannot be blank.', 400, 'REQUIRED_ANSWER');
+    }
 
     const existingMapping = await this.prisma.fieldMapping.findFirst({
       where: {
@@ -402,6 +500,13 @@ export class ApplicationService {
       },
     });
 
+    if (application.status === 'WAITING_FOR_INPUT' &&
+        await this.prisma.missingInformation.count({ where: { applicationId, isResolved: false } }) === 0) {
+      await this.prisma.application.update({
+        where: { id: applicationId, userId, status: 'WAITING_FOR_INPUT' },
+        data: { status: 'READY_FOR_REVIEW' },
+      });
+    }
     return updatedMapping;
   }
 
@@ -486,7 +591,11 @@ export class ApplicationService {
     applicationId: string,
     input: ResolveMissingInfoInput
   ) {
-    await this.getApplication(userId, applicationId); // ownership check
+    const application = await this.getApplication(userId, applicationId);
+    if (!['WAITING_FOR_INPUT', 'READY_FOR_REVIEW', 'DRAFT'].includes(application.status)) {
+      throw new AppError('This application is locked for editing.', 409, 'APPLICATION_LOCKED');
+    }
+    if (!input.userResponse.trim()) throw new AppError('An answer is required.', 400, 'REQUIRED_ANSWER');
 
     const missingItem = await this.prisma.missingInformation.findUnique({
       where: { id: input.missingInfoId },
@@ -589,11 +698,16 @@ export class ApplicationService {
     if (application.status !== 'READY_FOR_REVIEW' && application.status !== 'AWAITING_APPROVAL') {
       throw new ForbiddenError('This application is not ready for approval.');
     }
+    const preview = this.previewState(application);
+    if (application.scholarship.verificationStatus === 'SUSPICIOUS' || !preview.ready ||
+        !preview.fill || input.previewJobId !== preview.fill.id) {
+      throw new AppError('Prepare a current form preview before signing.', 409, 'PREVIEW_REQUIRED');
+    }
     const approvedAt = new Date();
-    const notes = `Digitally signed by student: ${input.consentSignature} at ${approvedAt.toISOString()}`;
+    const notes = `Digitally signed by student: ${input.consentSignature} at ${approvedAt.toISOString()}\nApproved preview: ${preview.fill.id}`;
 
     const updated = await this.prisma.application.update({
-      where: { id: applicationId, userId, status: application.status },
+      where: { id: applicationId, userId, status: application.status, updatedAt: application.updatedAt },
       data: {
         userApprovedAt: approvedAt,
         status: 'AWAITING_APPROVAL',
@@ -639,27 +753,28 @@ export class ApplicationService {
       );
     }
 
-    const targetUrl = application.scholarship.applicationUrl || application.scholarship.websiteUrl;
+    const preview = this.previewState(application);
+    if (!preview.ready || !preview.fill || !application.notes?.endsWith(`\nApproved preview: ${preview.fill.id}`) ||
+        application.missingInformation.some(q => !q.isResolved)) {
+      throw new AppError('Your preview changed. Review and sign again.', 409, 'PREVIEW_REQUIRED');
+    }
+    const targetUrl = this.applicationUrl(application.scholarship);
 
-    // 1. Create AutomationJob in PostgreSQL
-    const job = await this.prisma.automationJob.create({
-      data: {
-        applicationId,
-        type: 'SUBMIT_APPLICATION',
-        status: 'QUEUED',
-      },
+    const signedAt = application.userApprovedAt;
+    const job = await this.prisma.$transaction(async tx => {
+      await tx.application.update({
+        where: {
+          id: applicationId, userId, status: 'AWAITING_APPROVAL', userApprovedAt: signedAt,
+          updatedAt: application.updatedAt, missingInformation: { none: { isResolved: false } },
+        },
+        data: { status: 'SUBMITTING' },
+      });
+      return tx.automationJob.create({
+        data: { applicationId, type: 'SUBMIT_APPLICATION', status: 'QUEUED' },
+      });
     });
 
-    // 2. Transition application status to SUBMITTING
-    await this.prisma.application.update({
-      where: { id: applicationId, userId, status: 'AWAITING_APPROVAL', userApprovedAt: application.userApprovedAt },
-      data: {
-        status: 'SUBMITTING',
-      },
-    });
-
-    // 3. Dispatch job to BullMQ queue
-    await enqueueAutomationJob({
+    const queued = await enqueueAutomationJob({
       jobId: job.id,
       applicationId,
       scholarshipId: application.scholarshipId,
@@ -667,8 +782,25 @@ export class ApplicationService {
       targetUrl,
       userId,
       userApproved: true,
-      userApprovedAt: application.userApprovedAt.toISOString(),
-    });
+      userApprovedAt: signedAt.toISOString(),
+    }).catch(() => false);
+    if (!queued) {
+      // A timeout may occur after Redis accepts a delivery. Cancel only if
+      // the worker has not taken ownership of this exact submission.
+      const cancelled = await this.prisma.$transaction(async tx => {
+        const result = await tx.automationJob.updateMany({
+          where: { id: job.id, applicationId, status: 'QUEUED', attempts: 0 },
+          data: { status: 'FAILED', errorLog: 'Submission queue unavailable.' },
+        });
+        if (!result.count) return false;
+        await tx.application.updateMany({
+          where: { id: applicationId, userId, status: 'SUBMITTING', userApprovedAt: signedAt },
+          data: { status: 'READY_FOR_REVIEW', userApprovedAt: null },
+        });
+        return true;
+      });
+      if (cancelled) throw new AppError('Submission could not start. Review and sign again.', 503, 'SUBMISSION_QUEUE_UNAVAILABLE');
+    }
 
     return {
       success: true,

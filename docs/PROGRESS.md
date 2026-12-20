@@ -6,12 +6,33 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-039A (P06) connects application creation to portal field extraction. Live integration and visual verification remain open. TASK-038C still needs Docker runtime verification for the browser, controller and proxy.
-- **Outstanding checks** Run the worker browser suites and the previous Chromium checks for TASK-034, TASK-035 and TASK-037 in an environment that permits browser launch. TASK-036 still needs Docker and disposable PostgreSQL checks.
+- **Current work** TASK-039A through TASK-039D verified locally, from extraction through receipt handling on a controlled single-page form. No live scholarship application was submitted.
+- **Outstanding checks** Full Docker browser isolation and public navigation remain pending. Keep live automation disabled until deployment isolation is verified.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-039D — Verify the approved form in a fresh session (2026-12-20)
+- Consent records the preview job ID shown to the student. The worker binds the private preview key to a SHA-256 digest of saved answers, document bytes, portal controls and destination. Existing previews without this digest must be regenerated. No schema migration was required.
+- Preview and submission use the same offline filling path. The worker checks values read back from the page, the exact document bytes and the single submit control. The final browser check rejects replaced controls, expired consent and changed values. After a possible click, an uncertain result requires manual verification.
+- Submission dispatch now uses the database job ID in BullMQ. Only a queued job may start. A failed enqueue cancels an unclaimed job and clears consent. Redelivery cannot reopen a completed job.
+- Passed 197 API tests, 135 worker tests, workspace type checks and all three app builds. The separate integration test used disposable PostgreSQL, Redis, private object storage and an intercepted Chromium fixture. It exercised changed answers, stale preview IDs, substituted file content, changed questions, queue failure, replay prevention and one explicitly approved local receipt. The test passed actual queue payloads to the worker handler directly.
+- Browser checks used fixture API responses at 390 and 1280 pixels. Signing sent the displayed preview ID and no submission request. The separate submission action sent one request.
+- Support is intentionally conservative. Forms with multiple submit controls, cross-origin actions, changing hidden fields or changing form text may require manual completion. A hard crash during an active job still needs reconciliation.
+
+### TASK-039C — Private form preview (2026-12-20)
+- Added authenticated preview dispatch and queue progress. The worker claims a single owned job, validates the destination, disconnects browser networking before filling and disables draft saving and pagination. A failed preview returns to review. Edited answers invalidate previous previews.
+- The worker stores a JPEG in private object storage. The API retrieves it for the owner and marks review responses private and non-cacheable. Extracted applications need a current preview before signing.
+- Passed 197 API tests, 124 worker tests and a separately enabled integration test with disposable PostgreSQL, Redis, S3-compatible storage and a Chromium fixture. The test reads real BullMQ payloads and calls the worker handler directly. It checks duplicate starts, authorization, queue failure, matching, missing answers, preview generation and invalidation without submission.
+- The previously blocked TASK-039A and TASK-039B checks ran locally. Playwright exercised the production web build with fixture API responses at 390 and 1280 pixels, including keyboard activation, unsaved edits, extraction, matching, failure and the stored preview. Manual action was also checked at 768 pixels.
+- Workspace type checks, API, worker and web builds, Compose configuration and CI YAML parsing passed. Reapplying migrations on the disposable database produced no schema difference.
+- Remaining limits include portal redirects, wizard navigation, login challenges and recovery of interrupted active jobs. The isolated preview never becomes a saved portal draft.
+
+### TASK-039B — Profile matching and missing answers (2026-12-20)
+- The API checks completed extractions on startup and after each five-second delay. Local rules use the student's profile and vault metadata. External AI matching still requires an explicit request.
+- Rematching preserves edited answers, resolved questions and essay drafts. Ambiguous uploads, incompatible options and unconfirmed required answers need student input. Applications awaiting approval or submission cannot be rematched.
+- The review page shows matching progress. All 197 local API tests passed, as did workspace type checks and API and web production builds. The extended PostgreSQL, Redis and Chromium test was skipped locally. Visual review remains pending.
 
 ### TASK-039A — Application form extraction (2026-12-20)
 - Added serializable reservation, duplicate start handling and conditional recovery from queue failures. Existing populated drafts remain untouched. No schema change was needed.
@@ -718,4 +739,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Complete the Docker smoke test and public navigation check before enabling automation. Verify TASK-039A in CI and inspect the review states in a browser. The next proposed change is TASK-039B, connecting extracted fields to profile matching and missing information while preserving student edits.
+Verify Docker browser isolation and supported public navigation before live use. The next proposed repair is recovery for interrupted queue dispatch and active jobs. Treat a potentially attempted submission as requiring manual confirmation and never retry it automatically.

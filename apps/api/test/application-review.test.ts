@@ -368,7 +368,7 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
     expect(updatedField.confidence).toBe(1.0);
   });
 
-  it('3. Enables canAuthorizeSubmission when 100% of mandatory items are resolved and status is READY_FOR_REVIEW', async () => {
+  it('3. Requires a verified preview even with all answers resolved', async () => {
     const scholarshipId = randomUUID();
     const applicationId = randomUUID();
     const fieldId = randomUUID();
@@ -418,7 +418,7 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
     const review = reviewRes.json().data;
 
     expect(review.summary.unresolvedCount).toBe(0);
-    expect(review.summary.canAuthorizeSubmission).toBe(true);
+    expect(review.summary.canAuthorizeSubmission).toBe(false);
     expect(review.summary.completionPercentage).toBe(100);
   });
 

@@ -418,6 +418,9 @@ export interface ReviewDocumentItem {
 }
 
 export interface ApplicationReviewDTO {
+  matchingPending?: boolean;
+  previewJobId?: string;
+  fillStatus?: 'QUEUED' | 'ACTIVE' | 'FAILED' | 'COMPLETED' | 'STALE' | null;
   applicationId: string;
   status: ApplicationStatus;
   userApprovedAt?: string | null;

@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, vi, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
+import * as queue from '../src/modules/automation/automation.queue.js';
 import { buildApp } from '../src/app.js';
 
 describe('Explicit User Authorization & Submission Execution (TASK-028)', () => {
@@ -17,8 +18,10 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
   let studentToken = '';
   let otherToken = '';
 
+  const previewJobId = randomUUID();
   const mockPrisma = {
     $disconnect: async () => {},
+    $transaction: async (fn: (db: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
     scholarship: {
       findUnique: async ({ where }: any) => scholarshipsTable.get(where.id) || null,
     },
@@ -26,7 +29,12 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
       findUnique: async ({ where, include }: any) => {
         const appRecord = applicationsTable.get(where.id);
         if (!appRecord) return null;
-        const res: any = { ...appRecord };
+        const res: any = {
+          ...appRecord, fieldMappings: [], missingInformation: [],
+          automationJobs: [{ id: previewJobId, type: 'FILL_FORM', status: 'COMPLETED', createdAt: new Date(0),
+            browserSessions: [{ lastScreenshotUrl: `previews/${appRecord.userId}/${appRecord.id}/${previewJobId}-${'a'.repeat(64)}.jpg` }],
+          }],
+        };
         if (include?.scholarship) {
           res.scholarship = scholarshipsTable.get(appRecord.scholarshipId) || null;
         }
@@ -82,6 +90,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
   };
 
   beforeAll(async () => {
+    vi.spyOn(queue, 'enqueueAutomationJob').mockResolvedValue(true);
     app = await buildApp();
     app.prisma = mockPrisma as any;
     await app.ready();
@@ -91,6 +100,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
   });
 
   afterAll(async () => {
+    vi.restoreAllMocks();
     await app.close();
   });
 
@@ -137,7 +147,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
       },
       payload: {
         consentConfirmed: true,
-        consentSignature: 'Jane Doe',
+        consentSignature: 'Jane Doe', previewJobId,
         consentHash: 'SCHOLARIS_CONSENT_HASH_123',
       },
     });
@@ -181,7 +191,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
       },
       payload: {
         consentConfirmed: true,
-        consentSignature: 'Alexander Wright',
+        consentSignature: 'Alexander Wright', previewJobId,
         consentHash: 'SCHOLARIS_CONSENT_ALEX_99',
       },
     });
@@ -337,7 +347,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
   it.each(['expired', 'future', 'already submitting'])('blocks %s approval before creating a job', async (reason) => {
     const id = randomUUID();
     const scholarshipId = randomUUID();
-    scholarshipsTable.set(scholarshipId, { id: scholarshipId, verificationStatus: 'VERIFIED' });
+    scholarshipsTable.set(scholarshipId, { id: scholarshipId, verificationStatus: 'VERIFIED', websiteUrl: 'https://example.org/' });
     applicationsTable.set(id, {
       id, userId: studentUserId, scholarshipId,
       status: reason === 'already submitting' ? 'SUBMITTING' : 'AWAITING_APPROVAL',
@@ -352,7 +362,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
     expect(automationJobsTable.size).toBe(count);
     const renewal = await app.inject({
       method: 'POST', url: `/api/v1/applications/${id}/approve`, headers,
-      payload: { consentConfirmed: true, consentSignature: 'Jane Doe' },
+      payload: { consentConfirmed: true, consentSignature: 'Jane Doe', previewJobId },
     });
     if (reason === 'already submitting') {
       expect(renewal.statusCode).toBe(403);
@@ -363,7 +373,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
   });
 
   it.each([
-    ['approve', { consentSignature: 'Jane Doe' }],
+    ['approve', { consentSignature: 'Jane Doe', previewJobId }],
     ['approve', { consentConfirmed: true, consentSignature: '   ' }],
     ['submit', {}],
     ['submit', undefined],
@@ -392,6 +402,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
       userId: studentUserId,
       scholarshipId,
       status: 'AWAITING_APPROVAL',
+      notes: `Signed\nApproved preview: ${previewJobId}`,
       userApprovedAt: new Date(),
     });
 

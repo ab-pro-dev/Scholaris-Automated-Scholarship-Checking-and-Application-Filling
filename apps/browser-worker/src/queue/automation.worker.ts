@@ -17,6 +17,7 @@ import { FormFiller, FieldToFill } from '../automation/form-filler.js';
 import { evaluateRequestSafety } from '../security/network-firewall.js';
 import type { DocumentPayload } from '../automation/file-uploader.js';
 import { waitForReceipt } from '../automation/submission-confirmation.js';
+import { captureReviewedForm, loadReviewedDocuments } from '../automation/reviewed-form.js';
 import { env } from '../config/env.js';
 
 export async function processBrowserAutomationJob(
@@ -34,7 +35,34 @@ export async function processBrowserAutomationJob(
   let extracted: FormDetectionResult | undefined;
   const extractionStatus = jobData.isResumed ? 'REQUIRES_MANUAL_ACTION' : 'PREPARING';
 
-  if (type === 'EXTRACT_FORM') {
+  if (type === 'SUBMIT_APPLICATION') {
+    if (!applicationId || !userId || !jobId || jobData.fieldValues || jobData.isResumed ||
+        !userApproved || !userApprovedAt || !Number.isFinite(new Date(userApprovedAt).getTime())) {
+      return { success: false, error: 'Explicit student authorization required before submitting.', blockedRequestsCount: 0 };
+    }
+    // A delayed or duplicate delivery must not reopen a completed job or
+    // invalidate consent while another worker is submitting.
+    const started = await prisma.automationJob.updateMany({
+      where: {
+        id: jobId, applicationId, type, status: 'QUEUED', attempts: 0,
+        application: { userId, status: 'SUBMITTING', userApprovedAt: new Date(userApprovedAt) },
+      },
+      data: { status: 'ACTIVE' },
+    });
+    if (!started.count) return { success: false, error: 'Submission unavailable or already claimed.', blockedRequestsCount: 0 };
+  } else if (type === 'FILL_FORM') {
+    if (!applicationId || !userId || !jobId || jobData.fieldValues || jobData.isResumed || userApproved) {
+      return { success: false, error: 'Invalid preview request.', blockedRequestsCount: 0 };
+    }
+    const claim = await prisma.automationJob.updateMany({
+      where: {
+        id: jobId, applicationId, type, status: 'QUEUED',
+        application: { userId, status: 'PREPARING' },
+      },
+      data: { status: 'ACTIVE', attempts: { increment: 1 } },
+    });
+    if (!claim.count) return { success: false, error: 'Preview already claimed or unavailable.', blockedRequestsCount: 0 };
+  } else if (type === 'EXTRACT_FORM') {
     // Only a queued job belonging to this student can start a fresh inspection.
     const claim = applicationId && userId && jobId && await prisma.automationJob.updateMany({
       where: {
@@ -75,10 +103,15 @@ export async function processBrowserAutomationJob(
   let session: Awaited<ReturnType<BrowserPool['createIsolatedContext']>> | undefined;
 
   let receipt: string | undefined;
+  let reviewed: Awaited<ReturnType<typeof captureReviewedForm>> | undefined;
+  let restoring = false;
   let claimedHere = false;
   let submissionAttempted = false;
   try {
-    if (type === 'EXTRACT_FORM') {
+    if (type === 'SUBMIT_APPLICATION') {
+      await SubmissionGuard.assertCanExecuteAction('SUBMIT', 'final_submit', userApproved === true, userApprovedAt);
+    }
+    if (type === 'EXTRACT_FORM' || type === 'FILL_FORM' || type === 'SUBMIT_APPLICATION') {
       const application = await prisma.application.findUnique({
         where: { id: applicationId, userId },
         select: { scholarship: { select: { applicationUrl: true, websiteUrl: true, verificationStatus: true } } },
@@ -93,16 +126,6 @@ export async function processBrowserAutomationJob(
       }
     }
     session = await browserPool.createIsolatedContext();
-    // Enforce safety invariant for submission
-    if (type === 'SUBMIT_APPLICATION') {
-      await SubmissionGuard.assertCanExecuteAction(
-        'SUBMIT',
-        'final_submit_button',
-        userApproved === true,
-        userApprovedAt
-      );
-    }
-
     // 4. Navigate to target URL with firewall protection
     const navigation = await evaluateRequestSafety(targetUrl, true);
     if (!navigation.allowed) throw new Error(`Blocked navigation: ${navigation.reason}`);
@@ -116,6 +139,8 @@ export async function processBrowserAutomationJob(
     // 5. Detect Blocking Challenges (CAPTCHA, Login Walls, MFA)
     const challengeResult = await challengeDetector.detectChallenge(session.page);
     if (challengeResult.detected) {
+      if (type === 'SUBMIT_APPLICATION') throw new MandatorySubmissionApprovalError('Portal challenge. Review and sign again.');
+      if (type === 'FILL_FORM') throw new Error('Portal requires manual verification before preview.');
       if (type === 'EXTRACT_FORM') {
         await prisma.application.update({
           where: { id: applicationId, userId, status: extractionStatus },
@@ -154,25 +179,69 @@ export async function processBrowserAutomationJob(
       extracted = await formDetector.detectFormFields(session.page, { timeoutMs: env.BROWSER_TIMEOUT_MS });
       detectedFieldsCount = extracted.fields.length;
       if (!detectedFieldsCount) throw new Error('No application fields found. Check the portal manually.');
-    } else if (type === 'FILL_FORM') {
+    } else if (type === 'FILL_FORM' || type === 'SUBMIT_APPLICATION') {
+      restoring = type === 'SUBMIT_APPLICATION';
+      if (!response?.ok() || new URL(session.page.url()).href !== new URL(targetUrl).href) {
+        throw new Error('The application page changed or could not be loaded.');
+      }
+      // Keep restoration offline, including any portal autosave handlers.
+      await session.context.setOffline(true);
+      let released = false;
+      const origin = new URL(targetUrl).origin;
+      await session.context.route('**/*', route =>
+        released && new URL(route.request().url()).origin === origin ? route.fallback() : route.abort()
+      );
+      let preview: { id: string; key: string; createdAt: Date } | undefined;
       const fieldsToFill: FieldToFill[] = [];
 
       // 1. Load application field mappings and attached documents from PostgreSQL
       if (applicationId) {
         const application = await prisma.application.findUnique({
-          where: { id: applicationId, userId: jobData.userId },
+          where: {
+            id: applicationId, userId,
+            ...(restoring ? {
+              status: 'SUBMITTING', userApprovedAt: new Date(userApprovedAt!),
+              automationJobs: { some: { id: jobId, type: 'SUBMIT_APPLICATION', status: 'ACTIVE', attempts: 0 } },
+            } : { status: 'PREPARING' }),
+            scholarship: { verificationStatus: { not: 'SUSPICIOUS' } },
+            missingInformation: { none: { isResolved: false } },
+          },
           include: {
+            fields: true,
+            automationJobs: {
+              where: { type: 'FILL_FORM' }, orderBy: { createdAt: 'desc' }, take: 1,
+              include: { browserSessions: { where: { sessionStatus: 'COMPLETED' }, take: 1 } },
+            },
             fieldMappings: { include: { field: true } },
             applicationDocuments: { include: { document: true } },
           },
         });
         if (!application) throw new Error('Application unavailable for this student.');
 
+        if (restoring) {
+          const fill = application.automationJobs[0];
+          const key = fill?.browserSessions[0]?.lastScreenshotUrl;
+          if (!fill || fill.status !== 'COMPLETED' || !key ||
+              !application.notes?.endsWith(`\nApproved preview: ${fill.id}`) ||
+              application.fieldMappings.some(m => m.updatedAt > fill.createdAt)) {
+            throw new Error('A current signed preview is required.');
+          }
+          preview = { id: fill.id, key, createdAt: fill.createdAt };
+        }
+        if (application.fields.some(f => f.isRequired &&
+            !application.fieldMappings.some(m => m.fieldId === f.id && m.mappedValue.trim()))) {
+          throw new Error('Required answers are missing.');
+        }
         for (const mapping of application.fieldMappings) {
+          if (!mapping.mappedValue.trim()) continue;
+          if (mapping.field.applicationId !== applicationId ||
+              (mapping.sourceType === 'AI_DRAFT' && !mapping.isEditedByUser)) {
+            throw new Error('Unconfirmed or unavailable field.');
+          }
           let documentPayload: DocumentPayload | null = null;
           if (mapping.field.fieldType === 'FILE' || mapping.sourceType === 'DOCUMENT') {
             const attachment = application.applicationDocuments.find(
-              ad => ad.targetFieldKey === mapping.field.fieldKey || ad.documentId === mapping.mappedValue
+              ad => ad.documentId === mapping.mappedValue
             );
             const doc = attachment?.document ?? (mapping.mappedValue
               ? await prisma.document.findUnique({
@@ -201,29 +270,14 @@ export async function processBrowserAutomationJob(
         }
       }
 
-      // 2. Incorporate direct fieldValues overrides if provided
-      if (jobData.fieldValues) {
-        const sanitizedFields = challengeDetector.sanitizeFieldValues(jobData.fieldValues);
-        for (const [key, val] of Object.entries(sanitizedFields)) {
-          const existing = fieldsToFill.find((f) => f.fieldKey === key);
-          if (existing) {
-            existing.value = val;
-          } else {
-            fieldsToFill.push({
-              fieldKey: key,
-              label: key,
-              fieldType: 'TEXT',
-              value: val,
-            });
-          }
-        }
-      }
+      if (!fieldsToFill.length) throw new Error('No reviewed answers to preview.');
 
+      await loadReviewedDocuments(fieldsToFill);
       // 3. Execute automated form filling via FormFiller
       const fillSummary = await formFiller.fillForm(session.page, fieldsToFill, {
         typingDelayMs: env.NODE_ENV === 'test' ? 0 : 30,
-        autoSaveDraft: true,
-        handlePagination: true,
+        autoSaveDraft: false,
+        handlePagination: false,
       });
 
       if (fillSummary.details.some(field => field.fieldType === 'FILE' && field.status === 'FAILED')) {
@@ -232,89 +286,76 @@ export async function processBrowserAutomationJob(
       detectedFieldsCount = fillSummary.totalMapped;
       filledFieldsCount = fillSummary.filledCount;
 
-      // 4. Update application status to READY_FOR_REVIEW upon successful form filling
-      if (applicationId) {
-        try {
-          await prisma.application.update({
-            where: { id: applicationId, userId: jobData.userId },
-            data: { status: 'READY_FOR_REVIEW' },
-          });
-        } catch {
-          // Prisma update optional in unit tests
+      if (filledFieldsCount !== fieldsToFill.length || fillSummary.failedCount || fillSummary.skippedCount) {
+        throw new Error('Could not preview every saved answer.');
+      }
+      reviewed = await captureReviewedForm(session.page, fieldsToFill, targetUrl);
+      if (type === 'SUBMIT_APPLICATION') {
+        if (!preview || !applicationId ||
+            preview.key !== `previews/${userId}/${applicationId}/${preview.id}-${reviewed.digest}.jpg`) {
+          throw new Error('The form or saved answers changed.');
         }
-      }
-    } else if (type === 'SUBMIT_APPLICATION') {
-      // 1. Enforce Mandatory Submission Approval Invariant
-      await SubmissionGuard.assertCanExecuteAction(
-        'SUBMIT',
-        'final_submit',
-        userApproved === true,
-        userApprovedAt
-      );
+        const before = await session.page.locator('body').innerText();
 
-      // 2. Locate final submission trigger buttons on page
-      const submissionButtons = await SubmissionGuard.findSubmissionButtons(session.page);
-      let submitButtonLocator = null;
-
-      if (submissionButtons.length > 0) {
-        submitButtonLocator = session.page.locator(submissionButtons[0].selector).first();
-      } else {
-        const fallbackSelectors = [
-          'button[type="submit"]',
-          'input[type="submit"]',
-          'button:has-text("Submit")',
-          'button:has-text("Apply")',
-          'a[role="button"]:has-text("Submit")',
-        ];
-        for (const sel of fallbackSelectors) {
-          const loc = session.page.locator(sel).first();
-          if ((await loc.count()) > 0) {
-            submitButtonLocator = loc;
-            break;
-          }
+        // A stalled worker can receive the same BullMQ job again after a click.
+        const claim = await prisma.automationJob.updateMany({
+          where: {
+            id: jobId, applicationId, type, attempts: 0, status: 'ACTIVE',
+            application: {
+              userId, status: 'SUBMITTING', userApprovedAt: new Date(userApprovedAt!),
+              notes: { endsWith: `\nApproved preview: ${preview.id}` },
+              fieldMappings: { none: { updatedAt: { gt: preview.createdAt } } },
+              missingInformation: { none: { isResolved: false } },
+              scholarship: { verificationStatus: { not: 'SUSPICIOUS' }, updatedAt: { lte: preview.createdAt } },
+            },
+          },
+          data: { attempts: { increment: 1 } },
+        });
+        if (!claim.count) throw new Error('Submission already attempted or job unavailable.');
+        claimedHere = true;
+        // Navigation and the database claim can outlast a once-valid approval.
+        await SubmissionGuard.assertCanExecuteAction('SUBMIT', 'final_submit', userApproved === true, userApprovedAt);
+        const remaining = new Date(userApprovedAt!).getTime() + SUBMISSION_APPROVAL_MS - Date.now();
+        if (remaining <= 0) throw new MandatorySubmissionApprovalError('Approval expired. Sign again.');
+        await session.context.setOffline(false);
+        await SubmissionGuard.assertCanExecuteAction('SUBMIT', 'final_submit', userApproved === true, userApprovedAt);
+        released = true;
+        submissionAttempted = true;
+        if (!await reviewed.click(new Date(userApprovedAt!).getTime() + SUBMISSION_APPROVAL_MS)) {
+          submissionAttempted = false;
+          throw new MandatorySubmissionApprovalError('Form changed. Preview and sign again.');
         }
+        restoring = false;
+        receipt = await waitForReceipt(session.page, before, Math.min(env.BROWSER_TIMEOUT_MS, 10000));
       }
-
-      if (!submitButtonLocator || (await submitButtonLocator.count()) === 0) {
-        throw new Error('Could not find final submission button on scholarship application page.');
-      }
-
-      if (!applicationId) throw new Error('Submission requires an application ID.');
-      await submitButtonLocator.scrollIntoViewIfNeeded();
-      const before = await session.page.locator('body').innerText();
-
-      // A stalled worker can receive the same BullMQ job again after a click.
-      const claim = await prisma.automationJob.updateMany({
-        where: {
-          id: jobId, applicationId, type, attempts: 0,
-          application: { userId: jobData.userId, status: 'SUBMITTING', userApprovedAt },
-        },
-        data: { attempts: { increment: 1 } },
-      });
-      if (!claim.count) throw new Error('Submission already attempted or job unavailable.');
-      claimedHere = true;
-      // Navigation and the database claim can outlast a once-valid approval.
-      await SubmissionGuard.assertCanExecuteAction('SUBMIT', 'final_submit', userApproved === true, userApprovedAt);
-      const remaining = new Date(userApprovedAt!).getTime() + SUBMISSION_APPROVAL_MS - Date.now();
-      if (remaining <= 0) throw new MandatorySubmissionApprovalError('Approval expired. Sign again.');
-      submissionAttempted = true;
-      await submitButtonLocator.click({ timeout: Math.min(remaining, env.BROWSER_TIMEOUT_MS) });
-      receipt = await waitForReceipt(session.page, before, Math.min(env.BROWSER_TIMEOUT_MS, 10000));
     }
 
     // Capture success / filled form / submission proof screenshot
-    const screenshotBuffer = await session.page.screenshot({ fullPage: false });
-    const screenshotTag =
-      type === 'SUBMIT_APPLICATION'
-        ? 'submission-proof'
-        : type === 'FILL_FORM'
-        ? 'filled'
-        : 'progress';
-    const screenshotPath = await screenshotService.saveScreenshot(
-      screenshotBuffer,
-      jobId,
-      screenshotTag
-    );
+    const screenshotBuffer = await session.page.screenshot(type === 'FILL_FORM'
+      ? { fullPage: true, type: 'jpeg', quality: 80 }
+      : { fullPage: false });
+    const screenshotTag = type === 'SUBMIT_APPLICATION' ? 'submission-proof' : 'progress';
+    if (type === 'FILL_FORM' && (!reviewed || !browserSessionId || !await reviewed.unchanged())) {
+      throw new Error('The form changed during preview.');
+    }
+    const screenshotPath = type === 'FILL_FORM' && applicationId
+      ? await screenshotService.savePreview(screenshotBuffer, userId, applicationId, jobId, reviewed!.digest)
+      : await screenshotService.saveScreenshot(screenshotBuffer, jobId, screenshotTag);
+
+    if (type === 'FILL_FORM' && applicationId) {
+      await prisma.application.update({
+        where: { id: applicationId, userId, status: 'PREPARING' },
+        data: {
+          status: 'READY_FOR_REVIEW',
+          automationJobs: { update: { where: { id: jobId, status: 'ACTIVE' }, data: {
+            status: 'COMPLETED',
+            browserSessions: { update: { where: { id: browserSessionId! }, data: {
+              sessionStatus: 'COMPLETED', lastScreenshotUrl: screenshotPath,
+            } } },
+          } } },
+        },
+      });
+    }
 
     if (extracted && applicationId) {
       // One nested write commits the job, field metadata and draft state. Never
@@ -355,7 +396,7 @@ export async function processBrowserAutomationJob(
     }
 
     // 6. Update records to COMPLETED
-    if (browserSessionId) {
+    if (browserSessionId && type !== 'FILL_FORM') {
       try {
         await prisma.browserSession.update({
           where: { id: browserSessionId },
@@ -367,7 +408,7 @@ export async function processBrowserAutomationJob(
       } catch {}
     }
 
-    if (!extracted) {
+    if (!extracted && type !== 'FILL_FORM') {
       try {
         await prisma.automationJob.update({
           where: { id: jobId },
@@ -385,7 +426,18 @@ export async function processBrowserAutomationJob(
       blockedRequestsCount: session.blockedRequests.length,
     };
   } catch (err: any) {
+    // Playwright errors can contain typed values. Keep them out of persisted logs and Redis.
+    if (restoring && !(err instanceof MandatorySubmissionApprovalError)) {
+      err = new Error('The approved form could not be verified. Preview and sign again.');
+    }
+    if (type === 'FILL_FORM') err = new Error('Preview failed. Check the portal and your saved answers.');
     let screenshotPath: string | undefined;
+    if (type === 'FILL_FORM' && applicationId) {
+      await prisma.application.updateMany({
+        where: { id: applicationId, userId, status: 'PREPARING', automationJobs: { some: { id: jobId, status: 'ACTIVE' } } },
+        data: { status: 'READY_FOR_REVIEW' },
+      });
+    }
 
     if (type === 'EXTRACT_FORM' && applicationId) {
       await prisma.application.updateMany({
@@ -395,7 +447,7 @@ export async function processBrowserAutomationJob(
     }
 
     if (type === 'SUBMIT_APPLICATION' && applicationId && !submissionAttempted &&
-        (err instanceof MandatorySubmissionApprovalError || !session || session.page.isClosed?.()) && userApprovedAt &&
+        userApprovedAt &&
         Number.isFinite(new Date(userApprovedAt).getTime())) {
       // A delayed job must never invalidate a newer signature.
       try {
@@ -427,7 +479,7 @@ export async function processBrowserAutomationJob(
     }
 
     // Capture emergency error screenshot
-    if (session) {
+    if (session && type !== 'FILL_FORM' && !restoring) {
       try {
         const errorBuffer = await session.page.screenshot({ fullPage: false });
         screenshotPath = await screenshotService.saveScreenshot(errorBuffer, jobId, 'error');
@@ -454,7 +506,7 @@ export async function processBrowserAutomationJob(
 
     try {
       await prisma.automationJob.update({
-        where: { id: jobId, ...(type === 'EXTRACT_FORM' && { status: 'ACTIVE' }) },
+        where: { id: jobId, ...((type === 'EXTRACT_FORM' || type === 'FILL_FORM') && { status: 'ACTIVE' }) },
         data: {
           status: 'FAILED',
           errorLog: err.message,

@@ -26,6 +26,8 @@ export const applicationRoutes: FastifyPluginAsync = async (server) => {
   // Pre-Submission Application Review (TASK-027)
   server.get('/api/v1/applications/:id/review', controller.getApplicationReview);
 
+  server.post('/api/v1/applications/:id/fill', controller.fillApplication);
+
   // Submission Authorization & Execution (TASK-028)
   server.post('/api/v1/applications/:id/approve', controller.approveApplication);
   server.post('/api/v1/applications/:id/submit', controller.submitApplication);

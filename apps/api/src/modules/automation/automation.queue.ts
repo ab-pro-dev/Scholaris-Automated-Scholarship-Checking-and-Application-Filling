@@ -71,13 +71,13 @@ export async function enqueueAutomationJob(
   try {
     const queue = getAutomationQueue();
     const name = `automation-${data.type.toLowerCase()}`;
-    if (data.type === 'EXTRACT_FORM' && !data.isResumed) {
+    if ((data.type === 'EXTRACT_FORM' || data.type === 'FILL_FORM' || data.type === 'SUBMIT_APPLICATION') && !data.isResumed) {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await Promise.race([
           queue.add(name, data, { jobId: data.jobId }),
           new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error('Extraction dispatch timed out')), 5000);
+            timer = setTimeout(() => reject(new Error('Preparation dispatch timed out')), 5000);
           }),
         ]);
       } finally {

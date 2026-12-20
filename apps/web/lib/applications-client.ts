@@ -33,6 +33,9 @@ export interface MissingInfoItem {
 }
 
 export interface ApplicationReviewData {
+  matchingPending?: boolean;
+  previewJobId?: string;
+  fillStatus?: 'QUEUED' | 'ACTIVE' | 'FAILED' | 'COMPLETED' | 'STALE' | null;
   applicationId: string;
   status: string;
   userApprovedAt?: string | null;
@@ -66,6 +69,7 @@ export interface ApplicationReviewData {
 
 export interface SubmissionStatusData {
   status: string;
+  jobStatus?: string | null;
   userApprovedAt?: string | null;
   submittedAt?: string | null;
   submissionProofUrl?: string | null;
@@ -80,6 +84,13 @@ export function getApplicationReview(id: string) {
   return authenticatedFetch<ApplicationReviewData>(
     `/api/v1/applications/${id}/review`
   );
+}
+
+export function requestFormPreview(id: string) {
+  return authenticatedFetch<{ jobId: string }>(`/api/v1/applications/${id}/fill`, {
+    method: 'POST',
+    body: JSON.stringify({}),
+  });
 }
 
 export function matchApplicationFields(id: string) {
@@ -135,13 +146,15 @@ export function draftApplicationEssay(
 
 export function approveApplicationSubmission(
   id: string,
-  consentSignature: string
+  consentSignature: string,
+  previewJobId: string
 ) {
   return authenticatedFetch<unknown>(`/api/v1/applications/${id}/approve`, {
     method: 'POST',
     body: JSON.stringify({
       consentConfirmed: true,
       consentSignature,
+      previewJobId,
     }),
   });
 }

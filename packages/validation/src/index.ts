@@ -257,6 +257,7 @@ export const approveApplicationSchema = z.object({
   consentConfirmed: z.literal(true),
   consentSignature: z.string().trim().min(3),
   consentHash: z.string().optional(),
+  previewJobId: z.string().uuid().optional(),
 });
 
 export type ApproveApplicationInput = z.infer<typeof approveApplicationSchema>;

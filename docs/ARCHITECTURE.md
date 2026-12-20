@@ -226,16 +226,19 @@ All backend endpoints are scoped under `/api/v1` and organized into Fastify rout
 
 Application creation reserves the application and an EXTRACT_FORM job in a serializable transaction. The API publishes the job after commit and returns an unclaimed application to DRAFT on dispatch failure. The worker claims only queued work for the owning student and checks the scholarship destination again. Successful extraction saves field definitions, marks the job complete and returns the application to DRAFT in one write. Challenges and unreadable forms require manual action. Extraction grants no permission to fill or submit.
 
+The API checks up to ten extracted drafts on startup and five seconds after each pass. A completed EXTRACT_FORM job, saved fields and a non-suspicious scholarship are required. Local rules match profile data and document metadata. The review endpoint exposes `matchingPending`. A serializable transaction checks ownership and application state again, preserves edited values and resolved answers, and sets WAITING_FOR_INPUT or READY_FOR_REVIEW. External AI matching remains a separate student action. Neither path initiates filling or submission.
+
 - `POST /api/v1/applications` — Reserve an empty draft and queue form extraction, or return the existing application
 - `GET /api/v1/applications/:id` — Fetch complete application status & field mappings
 - `GET /api/v1/applications/:id/review` — Read preparation status and saved field definitions
+- `POST /api/v1/applications/:id/fill` — Queue a private single-page preview for the owner. Accept no answer overrides. The worker loads saved answers after disconnecting the browser from the network. The review endpoint reports queued, active, completed, failed or stale previews and returns the current JPEG to the owner. The browser closes after capture. Submission uses a separate session.
 - `POST /api/v1/applications/:id/match-fields` — Match extracted fields to profile data
 - `GET /api/v1/applications/:id/missing-info` — Retrieve missing questions
 - `PUT /api/v1/applications/:id/missing-info` — Submit missing answers / select documents
 - `PUT /api/v1/applications/:id/fields` — Edit pre-filled field mappings before submission
 - `POST /api/v1/applications/:id/draft-essay` — Request AI draft for a personal statement
-- **`POST /api/v1/applications/:id/approve`** — **Explicit user authorization gate**
-- `POST /api/v1/applications/:id/submit` — Trigger browser worker execution of approved submission
+- **`POST /api/v1/applications/:id/approve`** — Require explicit confirmation, a signature and the current `previewJobId` returned by review. Record the preview ID alongside the timestamped signature.
+- `POST /api/v1/applications/:id/submit` — Dispatch a separately confirmed submission with a stable queue ID. The worker restores the signed form offline in a new session. A matching preview digest, unchanged live controls, a single same-origin submit action and fresh approval are required before the final click. A missing receipt after a possible click requires manual verification.
 - `GET /api/v1/automation/sessions/:id/stream` — SSE stream of browser worker status & live screenshots
 
 ---

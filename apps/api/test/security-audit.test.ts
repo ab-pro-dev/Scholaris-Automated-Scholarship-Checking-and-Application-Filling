@@ -291,6 +291,7 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
       application: {
         findUnique: async () => ({
           id: applicationId,
+          status: 'DRAFT',
           userId: victimUserId,
           scholarshipId,
           scholarship: {
@@ -345,6 +346,7 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
       experience: { findMany: async () => [] },
       document: { findMany: async () => [] },
       fieldMapping: {
+        findMany: async () => [],
         findFirst: async () => null,
         deleteMany: async () => ({ count: 0 }),
         create: async ({ data }: any) => ({ id: randomUUID(), ...data }),
@@ -352,6 +354,7 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
         createMany: async () => ({ count: 1 }),
       },
       missingInformation: {
+        findMany: async () => [],
         deleteMany: async () => ({ count: 0 }),
         create: async ({ data }: any) => ({ id: randomUUID(), ...data }),
         createMany: async () => ({ count: 1 }),

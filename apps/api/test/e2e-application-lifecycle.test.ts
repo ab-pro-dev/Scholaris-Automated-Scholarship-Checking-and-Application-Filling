@@ -303,7 +303,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
     expect(resolveRes.statusCode).toBe(200);
     expect(resolveRes.json().data.isAllResolved).toBe(true);
 
-    // 4. Review after resolution -> canAuthorizeSubmission is now true
+    // 4. Answered fields alone do not authorize submission
     const reviewAfter = await app.inject({
       method: 'GET',
       url: `/api/v1/applications/${applicationId}/review`,
@@ -311,7 +311,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
     });
     expect(reviewAfter.statusCode).toBe(200);
     expect(reviewAfter.json().data.status).toBe('READY_FOR_REVIEW');
-    expect(reviewAfter.json().data.summary.canAuthorizeSubmission).toBe(true);
+    expect(reviewAfter.json().data.summary.canAuthorizeSubmission).toBe(false);
     expect(reviewAfter.json().data.summary.completionPercentage).toBe(100);
 
     // 5. Attempting submit BEFORE approval must fail with 403 Forbidden
@@ -323,6 +323,11 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
     });
     expect(unapprovedSubmit.statusCode).toBe(403);
 
+    const previewJobId = randomUUID();
+    applicationsTable.get(applicationId).automationJobs = [{
+      id: previewJobId, type: 'FILL_FORM', status: 'COMPLETED', createdAt: new Date(),
+      browserSessions: [{ lastScreenshotUrl: `previews/${studentUserId}/${applicationId}/${previewJobId}-${'a'.repeat(64)}.jpg` }],
+    }];
     // 6. Explicit student approval
     const approveRes = await app.inject({
       method: 'POST',
@@ -331,12 +336,13 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
       payload: {
         consentConfirmed: true,
         consentSignature: 'Amina Hassan',
-        consentHash: 'E2E_HASH_001',
+        previewJobId,
       },
     });
     expect(approveRes.statusCode).toBe(200);
     expect(approveRes.json().data.status).toBe('AWAITING_APPROVAL');
 
+    const submitDispatch = vi.spyOn(queue, 'enqueueAutomationJob').mockResolvedValueOnce(true);
     // 7. Trigger submission -> transitions to SUBMITTING
     const submitRes = await app.inject({
       method: 'POST',
@@ -344,6 +350,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
       headers: { authorization: `Bearer ${studentToken}` },
       payload: { confirmed: true },
     });
+    submitDispatch.mockRestore();
     expect(submitRes.statusCode).toBe(200);
     expect(submitRes.json().data.status).toBe('SUBMITTING');
 

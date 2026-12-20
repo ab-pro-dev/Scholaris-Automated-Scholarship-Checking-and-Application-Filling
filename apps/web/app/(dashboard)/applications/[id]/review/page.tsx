@@ -20,6 +20,7 @@ import {
   getApplicationReview,
   getApplicationSubmissionStatus,
   matchApplicationFields,
+  requestFormPreview,
   resolveMissingInfoItem,
   SubmissionStatusData,
   submitApprovedApplication,
@@ -109,7 +110,8 @@ export default function ApplicationReviewPage() {
   }, [loadReview]);
 
   useEffect(() => {
-    if (review?.status !== 'PREPARING' || review.applicationId !== applicationId) return;
+    if (!review || review.applicationId !== applicationId ||
+        (review.status !== 'PREPARING' && review.status !== 'SUBMITTING' && !review.matchingPending)) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     let checks = 0;
@@ -117,17 +119,18 @@ export default function ApplicationReviewPage() {
       try {
         const current = await getApplicationReview(applicationId);
         if (cancelled) return;
-        if (current.status !== 'PREPARING') {
+        if (current.status !== review.status || current.matchingPending !== review.matchingPending ||
+            current.fillStatus !== review.fillStatus) {
           await loadReview();
           return;
         }
         if (++checks >= 20) {
-          setErrorMessage('The portal is taking longer than expected. Refresh to check again.');
+          setErrorMessage('This is taking longer than expected. Refresh to check again.');
           return;
         }
         timer = setTimeout(poll, 3000);
       } catch {
-        if (!cancelled) setErrorMessage('Could not check form extraction. Refresh to try again.');
+        if (!cancelled) setErrorMessage('Could not check application progress. Refresh to try again.');
       }
     };
     timer = setTimeout(poll, 3000);
@@ -236,6 +239,22 @@ export default function ApplicationReviewPage() {
     }
   };
 
+  const handlePreview = async () => {
+    setBusyAction('preview');
+    setStatusMessage('');
+    setErrorMessage('');
+    try {
+      await requestFormPreview(applicationId);
+      setConsentChecked(false);
+      setConsentSignature('');
+      await loadReview();
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Could not prepare a preview. Please retry.');
+    } finally {
+      setBusyAction('');
+    }
+  };
+
   const handleApprove = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!consentChecked || consentSignature.trim().length < 3) {
@@ -248,7 +267,8 @@ export default function ApplicationReviewPage() {
     setStatusMessage('');
     setErrorMessage('');
     try {
-      await approveApplicationSubmission(applicationId, consentSignature.trim());
+      if (!review?.previewJobId) throw new Error('Refresh your form preview before signing.');
+      await approveApplicationSubmission(applicationId, consentSignature.trim(), review.previewJobId);
       setConsentChecked(false);
       setConsentSignature('');
       await loadReview();
@@ -268,8 +288,9 @@ export default function ApplicationReviewPage() {
     try {
       await submitApprovedApplication(applicationId);
       await loadReview();
-      setStatusMessage('Application submission queued.');
+      setStatusMessage('');
     } catch (err) {
+      await loadReview();
       setErrorMessage(
         err instanceof Error ? err.message : 'Submission failed.'
       );
@@ -305,7 +326,7 @@ export default function ApplicationReviewPage() {
     );
   }
 
-  if (review.status === 'PREPARING' ||
+  if (review.matchingPending || review.status === 'PREPARING' ||
       (review.status === 'REQUIRES_MANUAL_ACTION' && review.summary.totalFieldsCount === 0)) {
     const preparing = review.status === 'PREPARING';
     return (
@@ -315,7 +336,13 @@ export default function ApplicationReviewPage() {
         </Link>
         <h1 className="font-serif text-3xl font-bold">{review.scholarship?.title}</h1>
         <p role="status" className="text-sm leading-relaxed text-[var(--ink-2)]">
-          {preparing
+          {review.fillStatus === 'QUEUED'
+            ? 'Your preview is queued. You can return later to check its progress.'
+            : review.fillStatus === 'ACTIVE'
+            ? 'Preparing a private preview with your saved answers. Nothing will be submitted.'
+            : review.matchingPending
+            ? 'Matching the form to your saved profile and checking which answers are missing. You can return later.'
+            : preparing
             ? 'Checking the portal for application fields. We’ll check for updates for one minute. You can also return later.'
             : 'Scholaris could not read the form. Check the portal for a login prompt or other required steps.'}
         </p>
@@ -328,11 +355,16 @@ export default function ApplicationReviewPage() {
   }
 
   const awaiting = review.status === 'AWAITING_APPROVAL';
-  const isApproved = awaiting && approvedAt && expiredSignature !== approvedAt && isSubmissionApprovalFresh(approvedAt);
+  const isApproved = awaiting && review.previewJobId && approvedAt && expiredSignature !== approvedAt && isSubmissionApprovalFresh(approvedAt);
   const canRenew = awaiting && !isApproved && review.summary.unresolvedCount === 0;
   const isSubmitted = review.status === 'SUBMITTED';
-  const screenshotUrl = review.previewScreenshotUrl || null;
+  const screenshotUrl = review.fillStatus === 'COMPLETED' ? review.previewScreenshotUrl : null;
   const allMappedFields = (review.sections || []).flatMap((s) => s.fields || []);
+  const unsaved = allMappedFields.some(field =>
+    (fieldDrafts[field.fieldId] ?? '') !== (field.mappedValue ?? ''));
+  const ready = (review.status === 'READY_FOR_REVIEW' || (awaiting && !review.previewJobId)) && !review.summary.unresolvedCount;
+  const canPreview = ready && !unsaved && allMappedFields.some(field => field.mappedValue?.trim()) &&
+    allMappedFields.every(field => !field.isRequired || field.mappedValue?.trim());
 
   return (
     <div className="space-y-6">
@@ -356,7 +388,8 @@ export default function ApplicationReviewPage() {
 
         <button
           type="button"
-          disabled={Boolean(busyAction) || isSubmitted || !allMappedFields.length}
+          disabled={Boolean(busyAction) || !allMappedFields.length ||
+            !['DRAFT', 'WAITING_FOR_INPUT', 'READY_FOR_REVIEW'].includes(review.status)}
           onClick={() => void handleRunMatch()}
           style={{
             backgroundColor: 'var(--primary)',
@@ -373,6 +406,16 @@ export default function ApplicationReviewPage() {
         </button>
       </div>
 
+      {review.status === 'SUBMITTING' && (
+        <p role="status" className="text-sm text-[var(--ink-2)]">
+          Checking your approved answers and documents. This page will update automatically.
+        </p>
+      )}
+      {submissionStatus?.jobStatus === 'FAILED' && review.status === 'READY_FOR_REVIEW' && !errorMessage && (
+        <p role="alert" className="rounded-md border border-amber-600/40 bg-amber-600/10 px-4 py-3 text-sm text-[var(--ink)]">
+          Submission stopped before the final click. Check the portal and refresh your preview before signing again.
+        </p>
+      )}
       {statusMessage && (
         <p className="rounded-md border border-emerald-600/40 bg-emerald-600/10 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -492,6 +535,7 @@ export default function ApplicationReviewPage() {
                 <div className="flex flex-1 gap-2">
                   <input
                     type="text"
+                    aria-label={field.label || field.fieldKey || 'Portal field'}
                     value={fieldDrafts[field.fieldId] ?? ''}
                     onChange={(e) =>
                       setFieldDrafts((prev) => ({
@@ -643,7 +687,35 @@ export default function ApplicationReviewPage() {
           )}
         </form>
 
-        {/* Mandatory Consent Gate & Portal Preview */}
+        {(ready || screenshotUrl) && (
+          <section className="space-y-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
+            <h2 className="font-serif text-xl font-bold text-[var(--ink)]">Form preview</h2>
+            <p className="text-sm leading-relaxed text-[var(--ink-2)]">
+              Check how your saved answers look on the form. This private preview does not save or submit anything on the portal.
+            </p>
+            {ready && (
+              <button type="button" onClick={() => void handlePreview()} disabled={!canPreview || Boolean(busyAction)}
+                className="min-h-[44px] rounded-md bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-50">
+                {busyAction === 'preview' ? 'Requesting preview…' : review.fillStatus ? 'Refresh preview' : 'Preview filled form'}
+              </button>
+            )}
+            <p role="status" className="text-sm text-[var(--ink-2)]">
+              {unsaved ? 'Save your edits before previewing or signing.'
+                : review.fillStatus === 'FAILED' ? 'Preview failed. Check your answers and the portal, then retry.'
+                : review.fillStatus === 'STALE' ? 'This preview is out of date. Refresh it before signing.'
+                : review.fillStatus === 'COMPLETED' && !screenshotUrl ? 'Preview unavailable. Try refreshing the preview.'
+                : ready && !canPreview ? 'Save all required answers before previewing.' : ''}
+            </p>
+            {screenshotUrl && !unsaved && (
+              <div className="max-h-[70vh] overflow-auto rounded-md border border-[var(--border)]" tabIndex={0} aria-label="Filled form preview">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={screenshotUrl} alt="Portal form with your saved answers" className="min-w-[720px] w-full" />
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Mandatory Consent Gate */}
         <section
           style={{
             backgroundColor: 'var(--surface)',
@@ -661,17 +733,6 @@ export default function ApplicationReviewPage() {
             </p>
           </div>
 
-          {screenshotUrl && (
-            <div className="rounded-md border border-[var(--border)] overflow-hidden">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={screenshotUrl}
-                alt="Portal preview snapshot"
-                className="w-full h-48 object-cover object-top"
-              />
-            </div>
-          )}
-
           {submissionStatus && (
             <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-xs font-mono text-[var(--ink-2)] space-y-1">
               <p>Submission Status: {submissionStatus.status}</p>
@@ -681,14 +742,17 @@ export default function ApplicationReviewPage() {
             </div>
           )}
 
-          {isSubmitted || review.status === 'SUBMITTING' ? (
+          {review.status === 'REQUIRES_MANUAL_ACTION' ? (
+            <p role="alert">Check the portal directly before trying again. Scholaris could not confirm the outcome.</p>
+          ) : isSubmitted || review.status === 'SUBMITTING' ? (
             <p role="status" className="text-sm text-[var(--ink-2)]">
               {isSubmitted ? 'Application submitted.' : 'Submission in progress. Refresh to check the result.'}
             </p>
           ) : !isApproved ? (
             <form onSubmit={handleApprove} className="space-y-4">
               <p role="status" className="text-sm text-[var(--ink-2)]">
-                {canRenew && 'Your approval is no longer valid. Review and sign again. '}
+                {!review.previewJobId ? 'Prepare a current preview before signing. ' :
+                  canRenew && 'Your approval is no longer valid. Review and sign again. '}
                 Your signature authorizes submission for {SUBMISSION_APPROVAL_MS / 60000} minutes.
               </p>
               <label className="flex items-start gap-2.5 text-xs text-[var(--ink-2)] cursor-pointer">
@@ -699,7 +763,7 @@ export default function ApplicationReviewPage() {
                   className="mt-0.5"
                 />
                 <span>
-                  I have reviewed every mapped field, source tag, and draft above and authorize Scholaris to submit this application on my behalf.
+                  I reviewed this preview and its documents. I authorize Scholaris to submit these answers and files.
                 </span>
               </label>
 
@@ -727,7 +791,7 @@ export default function ApplicationReviewPage() {
 
               <button
                 type="submit"
-                disabled={Boolean(busyAction) || (!review.summary?.canAuthorizeSubmission && !canRenew)}
+                disabled={unsaved || Boolean(busyAction) || !review.previewJobId || !review.summary.canAuthorizeSubmission}
                 style={{
                   backgroundColor: 'var(--primary)',
                   color: 'var(--on-primary)',
@@ -746,7 +810,7 @@ export default function ApplicationReviewPage() {
               </p>
               <button
                 type="button"
-                disabled={Boolean(busyAction) || isSubmitted}
+                disabled={Boolean(busyAction) || unsaved || isSubmitted}
                 onClick={() => void handleSubmit()}
                 style={{
                   backgroundColor: 'var(--primary)',

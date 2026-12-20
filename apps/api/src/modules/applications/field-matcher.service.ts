@@ -26,7 +26,7 @@ export type AIFieldMatchOutput = z.infer<typeof aiFieldMatchOutputSchema>;
 export class FieldMatcherService {
   constructor(
     private readonly prisma: PrismaClient,
-    private readonly aiAuditService: AIAuditService
+    private readonly aiAuditService?: AIAuditService
   ) {}
 
   /**
@@ -38,7 +38,8 @@ export class FieldMatcherService {
    */
   async matchApplicationFields(
     applicationId: string,
-    userId: string
+    userId: string,
+    mode: 'automatic' | 'manual' = 'manual'
   ): Promise<FieldMatchingSummary> {
     // 1. Fetch application with scholarship and existing application fields
     const application = await this.prisma.application.findUnique({
@@ -68,21 +69,35 @@ export class FieldMatcherService {
       );
     }
 
-    // 2. Retrieve student complete profile and document vault
+    const automatic = mode === 'automatic';
+    if (automatic ? application.status !== 'DRAFT' :
+      !['DRAFT', 'WAITING_FOR_INPUT', 'READY_FOR_REVIEW'].includes(application.status)) {
+      throw new AppError('Application is no longer available for matching.', 409, 'MATCHING_UNAVAILABLE');
+    }
+
+    // Automatic matching stays local. Only the explicit AI action needs extended profile data.
     const [profile, educationRecords, languageSkills, achievements, experiences, documents] =
       await Promise.all([
-        this.prisma.userProfile.findUnique({ where: { userId } }),
+        this.prisma.userProfile.findUnique({
+          where: { userId },
+          select: {
+            firstName: true, lastName: true, fullName: true, dateOfBirth: true, gender: true,
+            nationality: true, residenceCountry: true, city: true, address: true, phone: true, altEmail: true,
+          },
+        }),
         this.prisma.educationRecord.findMany({
           where: { userId },
           orderBy: [{ isCurrent: 'desc' }, { endDate: 'desc' }],
         }),
-        this.prisma.languageSkill.findMany({ where: { userId } }),
-        this.prisma.achievement.findMany({ where: { userId } }),
-        this.prisma.experience.findMany({
+        automatic ? [] : this.prisma.languageSkill.findMany({ where: { userId } }),
+        automatic ? [] : this.prisma.achievement.findMany({ where: { userId } }),
+        automatic ? [] : this.prisma.experience.findMany({
           where: { userId },
           orderBy: [{ isCurrent: 'desc' }, { endDate: 'desc' }],
         }),
-        this.prisma.document.findMany({ where: { userId } }),
+        this.prisma.document.findMany({
+          where: { userId }, select: { id: true, category: true, name: true },
+        }),
       ]);
 
     const latestEdu = educationRecords[0] || null;
@@ -123,221 +138,23 @@ export class FieldMatcherService {
       const label = field.label.toLowerCase();
       const options = Array.isArray(field.options) ? (field.options as string[]) : [];
 
+      // Third-party questions and consent require a person's answer.
+      if (/\b(parent|guardian|referee|reference|emergency|spouse|recommender|supervisor|father|mother)\b/.test(
+        (key + ' ' + label).replace(/[_-]/g, ' ')
+      ) && field.fieldType !== 'FILE') continue;
       let matched = false;
 
-      // Full Name
-      if (
-        (key.includes('full_name') || label.includes('full name') || key === 'name') &&
-        profile?.fullName
-      ) {
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: profile.fullName,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.fullName',
-          confidence: 0.99,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // First / Given Name
-      else if (
-        (key.includes('first_name') || key.includes('given_name') || label.includes('first name') || label.includes('given name')) &&
-        profile?.firstName
-      ) {
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: profile.firstName,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.firstName',
-          confidence: 0.99,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Last / Family Name / Surname
-      else if (
-        (key.includes('last_name') || key.includes('surname') || key.includes('family_name') || label.includes('last name') || label.includes('surname')) &&
-        profile?.lastName
-      ) {
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: profile.lastName,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.lastName',
-          confidence: 0.99,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Date of Birth
-      else if (
-        (key.includes('dob') || key.includes('birth') || label.includes('date of birth') || label.includes('birth date')) &&
-        profile?.dateOfBirth
-      ) {
-        const dobStr = profile.dateOfBirth.toISOString().split('T')[0];
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: dobStr,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.dateOfBirth',
-          confidence: 0.98,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Gender / Sex
-      else if (
-        (key.includes('gender') || key.includes('sex') || label.includes('gender')) &&
-        profile?.gender
-      ) {
-        let genderVal: string = profile.gender;
-        if (options.length > 0) {
-          const matchOpt = options.find((opt) => opt.toUpperCase().includes(profile.gender || ''));
-          if (matchOpt) genderVal = matchOpt;
-        }
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: genderVal,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.gender',
-          confidence: 0.95,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Nationality / Citizenship
-      else if (
-        (key.includes('nationality') || key.includes('citizenship') || label.includes('nationality') || label.includes('citizenship')) &&
-        profile?.nationality
-      ) {
-        let natVal = profile.nationality;
-        if (options.length > 0) {
-          const matchOpt = options.find((opt) => opt.toLowerCase().includes(profile.nationality.toLowerCase()));
-          if (matchOpt) natVal = matchOpt;
-        }
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: natVal,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.nationality',
-          confidence: 0.95,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Country of Residence
-      else if (
-        (key.includes('residence') || key.includes('country') || label.includes('country of residence')) &&
-        profile?.residenceCountry
-      ) {
-        let countryVal = profile.residenceCountry;
-        if (options.length > 0) {
-          const matchOpt = options.find((opt) => opt.toLowerCase().includes(profile.residenceCountry.toLowerCase()));
-          if (matchOpt) countryVal = matchOpt;
-        }
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: countryVal,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.residenceCountry',
-          confidence: 0.95,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Phone
-      else if ((key.includes('phone') || key.includes('mobile') || label.includes('phone number')) && profile?.phone) {
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: profile.phone,
-          sourceType: 'PROFILE',
-          sourcePath: 'profile.phone',
-          confidence: 0.95,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // GPA
-      else if (
-        (key.includes('gpa') || key.includes('grade_point') || label.includes('gpa') || label.includes('grade point')) &&
-        latestEdu?.gpa !== null && latestEdu?.gpa !== undefined
-      ) {
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: String(latestEdu.gpa),
-          sourceType: 'PROFILE',
-          sourcePath: 'education[0].gpa',
-          confidence: 0.95,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Major / Field of Study
-      else if (
-        (key.includes('major') || key.includes('field_of_study') || label.includes('major') || label.includes('field of study')) &&
-        latestEdu?.fieldOfStudy
-      ) {
-        let fieldVal = latestEdu.fieldOfStudy;
-        if (options.length > 0) {
-          const matchOpt = options.find((opt) => opt.toLowerCase().includes(latestEdu.fieldOfStudy.toLowerCase()));
-          if (matchOpt) fieldVal = matchOpt;
-        }
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: fieldVal,
-          sourceType: 'PROFILE',
-          sourcePath: 'education[0].fieldOfStudy',
-          confidence: 0.95,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Institution / University
-      else if (
-        (key.includes('institution') || key.includes('university') || key.includes('college') || label.includes('university') || label.includes('institution')) &&
-        latestEdu?.institution
-      ) {
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: latestEdu.institution,
-          sourceType: 'PROFILE',
-          sourcePath: 'education[0].institution',
-          confidence: 0.95,
-          isMissing: false,
-        });
-        matched = true;
-      }
-      // Degree Level
-      else if (
-        (key.includes('degree') || label.includes('degree')) &&
-        latestEdu?.degree
-      ) {
-        let degVal = latestEdu.degree;
-        if (options.length > 0) {
-          const matchOpt = options.find((opt) => opt.toLowerCase().includes(latestEdu.degree?.toLowerCase() || ''));
-          if (matchOpt) degVal = matchOpt;
-        }
-        preliminaryMatches.set(field.id, {
-          fieldId: field.id,
-          mappedValue: degVal,
-          sourceType: 'PROFILE',
-          sourcePath: 'education[0].degree',
-          confidence: 0.92,
-          isMissing: false,
-        });
-        matched = true;
-      }
       // File Uploads (Transcript, CV, Passport)
-      else if (field.fieldType === 'FILE') {
+      if (field.fieldType === 'FILE') {
         let docCategory: string | null = null;
         if (key.includes('transcript') || label.includes('transcript')) docCategory = 'TRANSCRIPT';
         else if (key.includes('cv') || key.includes('resume') || label.includes('cv') || label.includes('resume')) docCategory = 'CV';
         else if (key.includes('passport') || label.includes('passport')) docCategory = 'PASSPORT';
         else if (key.includes('recommendation') || label.includes('recommendation') || label.includes('reference')) docCategory = 'RECOMMENDATION';
-        else if (key.includes('motivation') || label.includes('motivation') || label.includes('statement')) docCategory = 'MOTIVATION_LETTER';
+        else if (key.includes('motivation') || label.includes('motivation') || label.includes('personal statement')) docCategory = 'MOTIVATION_LETTER';
 
-        const matchingDoc = docCategory ? documents.find((d) => d.category === docCategory) : documents[0] || null;
+        const candidates = docCategory ? documents.filter(d => d.category === docCategory) : [];
+        const matchingDoc = candidates.length === 1 ? candidates[0] : null;
 
         if (matchingDoc) {
           preliminaryMatches.set(field.id, {
@@ -386,13 +203,227 @@ export class FieldMatcherService {
         matched = true;
       }
 
+      // Never infer consent or select a checkbox for the student.
+      else if (field.fieldType === 'CHECKBOX') {
+        continue;
+      }
+      // Full Name
+      else if (
+        (key.includes('full_name') || label.includes('full name') || key === 'name') &&
+        profile?.fullName
+      ) {
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: profile.fullName,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.fullName',
+          confidence: 0.99,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // First / Given Name
+      else if (
+        (key.includes('first_name') || key.includes('given_name') || label.includes('first name') || label.includes('given name')) &&
+        profile?.firstName
+      ) {
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: profile.firstName,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.firstName',
+          confidence: 0.99,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Last / Family Name / Surname
+      else if (
+        (key.includes('last_name') || key.includes('surname') || key.includes('family_name') || label.includes('last name') || label.includes('surname')) &&
+        profile?.lastName
+      ) {
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: profile.lastName,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.lastName',
+          confidence: 0.99,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Date of Birth
+      else if (
+        (key === 'dob' || key.includes('date_of_birth') || key.includes('birth_date') || label.includes('date of birth') || label.includes('birth date')) &&
+        profile?.dateOfBirth
+      ) {
+        const dobStr = profile.dateOfBirth.toISOString().split('T')[0];
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: dobStr,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.dateOfBirth',
+          confidence: 0.98,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Gender / Sex
+      else if (
+        (key.includes('gender') || key.includes('sex') || label.includes('gender')) &&
+        profile?.gender
+      ) {
+        let genderVal: string = profile.gender;
+        if (options.length > 0) {
+          const matchOpt = options.find((opt) => opt.toUpperCase() === profile.gender?.toUpperCase());
+          if (matchOpt) genderVal = matchOpt;
+        }
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: genderVal,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.gender',
+          confidence: 0.95,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Nationality / Citizenship
+      else if (
+        (key.includes('nationality') || key.includes('citizenship') || label.includes('nationality') || label.includes('citizenship')) &&
+        profile?.nationality
+      ) {
+        let natVal = profile.nationality;
+        if (options.length > 0) {
+          const matchOpt = options.find((opt) => opt.toLowerCase() === profile.nationality.toLowerCase());
+          if (matchOpt) natVal = matchOpt;
+        }
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: natVal,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.nationality',
+          confidence: 0.95,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Country of Residence
+      else if (
+        (key === 'country' || key.includes('residence_country') || key.includes('country_of_residence') || label.includes('country of residence')) &&
+        profile?.residenceCountry
+      ) {
+        let countryVal = profile.residenceCountry;
+        if (options.length > 0) {
+          const matchOpt = options.find((opt) => opt.toLowerCase() === profile.residenceCountry.toLowerCase());
+          if (matchOpt) countryVal = matchOpt;
+        }
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: countryVal,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.residenceCountry',
+          confidence: 0.95,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      else if ((key === 'email' || key === 'email_address' || label === 'email address') && profile?.altEmail) {
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id, mappedValue: profile.altEmail, sourceType: 'PROFILE',
+          sourcePath: 'profile.altEmail', confidence: 0.95, isMissing: false,
+        });
+        matched = true;
+      }
+      // Phone
+      else if ((key.includes('phone') || key.includes('mobile') || label.includes('phone number')) && profile?.phone) {
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: profile.phone,
+          sourceType: 'PROFILE',
+          sourcePath: 'profile.phone',
+          confidence: 0.95,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // GPA
+      else if (
+        (key.includes('gpa') || key.includes('grade_point') || label.includes('gpa') || label.includes('grade point')) &&
+        latestEdu?.gpa !== null && latestEdu?.gpa !== undefined
+      ) {
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: String(latestEdu.gpa),
+          sourceType: 'PROFILE',
+          sourcePath: 'education[0].gpa',
+          confidence: 0.95,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Major / Field of Study
+      else if (
+        (key.includes('major') || key.includes('field_of_study') || label.includes('major') || label.includes('field of study')) &&
+        latestEdu?.fieldOfStudy
+      ) {
+        let fieldVal = latestEdu.fieldOfStudy;
+        if (options.length > 0) {
+          const matchOpt = options.find((opt) => opt.toLowerCase() === latestEdu.fieldOfStudy.toLowerCase());
+          if (matchOpt) fieldVal = matchOpt;
+        }
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: fieldVal,
+          sourceType: 'PROFILE',
+          sourcePath: 'education[0].fieldOfStudy',
+          confidence: 0.95,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Institution / University
+      else if (
+        (key.includes('institution') || key.includes('university') || key.includes('college') || label.includes('university') || label.includes('institution')) &&
+        latestEdu?.institution
+      ) {
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: latestEdu.institution,
+          sourceType: 'PROFILE',
+          sourcePath: 'education[0].institution',
+          confidence: 0.95,
+          isMissing: false,
+        });
+        matched = true;
+      }
+      // Degree Level
+      else if (
+        (key.includes('degree') || label.includes('degree')) &&
+        latestEdu?.degree
+      ) {
+        let degVal = latestEdu.degree;
+        if (options.length > 0) {
+          const matchOpt = options.find((opt) => opt.toLowerCase() === latestEdu.degree?.toLowerCase());
+          if (matchOpt) degVal = matchOpt;
+        }
+        preliminaryMatches.set(field.id, {
+          fieldId: field.id,
+          mappedValue: degVal,
+          sourceType: 'PROFILE',
+          sourcePath: 'education[0].degree',
+          confidence: 0.92,
+          isMissing: false,
+        });
+        matched = true;
+      }
       if (!matched) {
         fieldsNeedingAI.push(field);
       }
     }
 
     // 4. AI Semantic Field Matching (for nuanced, unmapped, or complex dropdown fields)
-    if (fieldsNeedingAI.length > 0) {
+    if (!automatic && this.aiAuditService && fieldsNeedingAI.length > 0) {
       const studentProfileSummary = {
         name: profile?.fullName,
         firstName: profile?.firstName,
@@ -533,7 +564,10 @@ Respond strictly with a JSON object adhering to the specified schema.`;
 
     for (const field of fields) {
       const match = preliminaryMatches.get(field.id);
-      const isMissing = !match || match.isMissing || !match.mappedValue || match.confidence < 0.6;
+      const validOption = !Array.isArray(field.options) || !field.options.length ||
+        field.options.includes(match?.mappedValue ?? null);
+      const isMissing = !match || match.isMissing || !match.mappedValue?.trim() ||
+        match.confidence < 0.6 || !validOption;
 
       if (!isMissing && match.mappedValue) {
         mappingsToCreate.push({
@@ -575,48 +609,63 @@ Respond strictly with a JSON object adhering to the specified schema.`;
         mappingsToCreate.push({
           applicationId,
           fieldId: field.id,
-          mappedValue: match?.mappedValue || '',
+          mappedValue: '',
           sourceType: match?.sourceType || 'USER_INPUT',
           sourcePath: match?.sourcePath || null,
-          confidence: match ? match.confidence : 0.0,
+          confidence: 0,
         });
       }
     }
 
     // 6. Transactionally persist mappings and update application status
-    const newStatus = missingInfoToCreate.length > 0 ? 'WAITING_FOR_INPUT' : 'READY_FOR_REVIEW';
+    const { createdMappings, createdMissingInfo, newStatus } = await this.prisma.$transaction(async tx => {
+      // Re-read edits after any external AI call. A concurrent edit must either
+      // survive this transaction or cause it to roll back.
+      const existing = await tx.fieldMapping.findMany({ where: { applicationId } });
+      const questions = await tx.missingInformation.findMany({ where: { applicationId } });
+      const answers = new Set(questions.filter(q => q.isResolved && q.userResponse?.trim()).map(q => q.fieldId));
+      const preserved = existing.filter(m => m.isEditedByUser || answers.has(m.fieldId) ||
+        (m.sourceType === 'AI_DRAFT' && m.mappedValue.trim()));
+      const keep = new Set(preserved.map(m => m.fieldId));
+      const answered = new Set(preserved.filter(m => m.mappedValue.trim() &&
+        (m.isEditedByUser || answers.has(m.fieldId))).map(m => m.fieldId));
+      // An intentionally cleared answer or an unconfirmed essay still needs
+      // student input, even if a fresh profile match would supply a value.
+      for (const field of fields) {
+        if (field.isRequired && keep.has(field.id) && !answered.has(field.id) &&
+            !missingInfoToCreate.some(q => q.fieldId === field.id)) {
+          missingInfoToCreate.push({
+            applicationId, fieldId: field.id, prompt: `Please confirm your ${field.label}.`,
+            category: field.fieldType === 'FILE' ? 'DOCUMENT_UPLOAD' :
+              field.fieldType === 'TEXTAREA' ? 'ESSAY_RESPONSE' : 'FIELD_VALUE',
+          });
+        }
+      }
+      const pending = questions.filter(q => !q.isResolved && (!q.fieldId || q.userResponse != null));
+      const pendingFields = new Set(pending.map(q => q.fieldId));
+      const needed = missingInfoToCreate.filter(q => !answered.has(q.fieldId) && !pendingFields.has(q.fieldId));
+      const newStatus: 'WAITING_FOR_INPUT' | 'READY_FOR_REVIEW' =
+        needed.length || pending.length ? 'WAITING_FOR_INPUT' : 'READY_FOR_REVIEW';
 
-    const { createdMappings, createdMissingInfo } = await this.prisma.$transaction(async (tx) => {
-      // Clear previous mappings and missing info for this application
-      await tx.fieldMapping.deleteMany({ where: { applicationId } });
-      await tx.missingInformation.deleteMany({ where: { applicationId } });
-
-      // Insert mappings
-      const createdMappings = await Promise.all(
-        mappingsToCreate.map((m) =>
-          tx.fieldMapping.create({
-            data: m,
-          })
-        )
-      );
-
-      // Insert missing info
-      const createdMissingInfo = await Promise.all(
-        missingInfoToCreate.map((mi) =>
-          tx.missingInformation.create({
-            data: mi,
-          })
-        )
-      );
-
-      // Update Application status
       await tx.application.update({
-        where: { id: applicationId },
+        where: {
+          id: applicationId, userId, status: application.status, updatedAt: application.updatedAt,
+          scholarship: { verificationStatus: { not: 'SUSPICIOUS' } },
+          ...(automatic && { automationJobs: { some: { type: 'EXTRACT_FORM', status: 'COMPLETED' } } }),
+        },
         data: { status: newStatus },
       });
-
-      return { createdMappings, createdMissingInfo };
-    });
+      await tx.fieldMapping.deleteMany({
+        where: { applicationId, id: { in: existing.filter(m => !keep.has(m.fieldId)).map(m => m.id) } },
+      });
+      await tx.missingInformation.deleteMany({
+        where: { applicationId, isResolved: false, userResponse: null, fieldId: { not: null } },
+      });
+      const saved = await Promise.all(mappingsToCreate.filter(m => !keep.has(m.fieldId))
+        .map(data => tx.fieldMapping.create({ data })));
+      const added = await Promise.all(needed.map(data => tx.missingInformation.create({ data })));
+      return { createdMappings: [...preserved, ...saved], createdMissingInfo: [...pending, ...added], newStatus };
+    }, { isolationLevel: 'Serializable' });
 
     // 7. Calculate summary metrics
     const matchedCount = createdMappings.filter((m) => m.confidence >= 0.6 && m.mappedValue.length > 0).length;

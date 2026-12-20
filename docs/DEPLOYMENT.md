@@ -97,7 +97,7 @@ docker compose -f docker-compose.prod.yml up -d --wait api egress-proxy chromium
 docker compose -f docker-compose.prod.yml ps
 ```
 
-Keep the S3 bucket private and block anonymous object reads and listing.
+Provision the private S3 bucket before enabling previews. Block anonymous object reads and listing. The worker needs write access and the API needs read access under `previews/`. Apply the deployment's student data retention policy to this prefix, including superseded previews. The application does not delete older preview objects automatically.
 
 ### Browser and controller checks
 

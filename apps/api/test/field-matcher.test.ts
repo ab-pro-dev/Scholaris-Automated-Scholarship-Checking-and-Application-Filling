@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, vi, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
+import { matchExtractedDrafts } from '../src/modules/applications/extracted-drafts.js';
 import { buildApp } from '../src/app.js';
 import { PrismaClient, VerificationStatus } from '@scholaris/database';
 import { FieldMatcherService } from '../src/modules/applications/field-matcher.service.js';
@@ -157,7 +158,7 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
       deleteMany: async ({ where }: any) => {
         let count = 0;
         for (const [id, m] of fieldMappingsTable.entries()) {
-          if (m.applicationId === where.applicationId) {
+          if (m.applicationId === where.applicationId && where.id.in.includes(id)) {
             fieldMappingsTable.delete(id);
             count++;
           }
@@ -199,7 +200,7 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
       deleteMany: async ({ where }: any) => {
         let count = 0;
         for (const [id, mi] of missingInfoTable.entries()) {
-          if (mi.applicationId === where.applicationId) {
+          if (mi.applicationId === where.applicationId && !mi.isResolved && mi.userResponse == null && mi.fieldId) {
             missingInfoTable.delete(id);
             count++;
           }
@@ -307,6 +308,97 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
   afterAll(async () => {
     await app.close();
   });
+
+  it('automatically matches completed drafts locally and preserves edits and answers on reruns', async () => {
+    const id = randomUUID();
+    const scholarshipId = randomUUID();
+    scholarshipsTable.set(scholarshipId, { verificationStatus: 'VERIFIED' });
+    applicationsTable.set(id, { id, scholarshipId, userId: studentUserId, status: 'DRAFT' });
+    const add = (fieldKey: string, fieldType = 'TEXT', isRequired = true, options?: string[]) => {
+      const fieldId = randomUUID();
+      applicationFieldsTable.set(fieldId, {
+        id: fieldId, applicationId: id, fieldKey, label: fieldKey, fieldType, isRequired, options,
+      });
+      return fieldId;
+    };
+    const first = add('first_name');
+    const unknown = add('unknown');
+    add('optional', 'TEXT', false);
+    add('guardian_first_name');
+    add('other_upload', 'FILE');
+    add('gender', 'SELECT', true, ['MALE']);
+    add('consent', 'CHECKBOX');
+    const drafts = vi.spyOn(mockPrisma.application, 'findMany').mockResolvedValueOnce([applicationsTable.get(id)]);
+    const ai = vi.spyOn(mockAiAuditService, 'executeStructuredWithAudit');
+    try {
+      expect(await matchExtractedDrafts(mockPrisma)).toBe(0);
+      expect(drafts).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({
+          status: 'DRAFT', automationJobs: { some: { type: 'EXTRACT_FORM', status: 'COMPLETED' } },
+        }),
+      }));
+      expect(ai).not.toHaveBeenCalled();
+      expect(applicationsTable.get(id).status).toBe('WAITING_FOR_INPUT');
+      const mappings = () => Array.from(fieldMappingsTable.values()).filter(m => m.applicationId === id);
+      const questions = () => Array.from(missingInfoTable.values()).filter(q => q.applicationId === id);
+      expect(mappings()).toHaveLength(7);
+      expect(questions()).toHaveLength(5);
+      const name = mappings().find(m => m.fieldId === first);
+      expect(name.mappedValue).toBe('Amina');
+      expect(mappings().filter(m => m.mappedValue)).toHaveLength(1);
+      Object.assign(name, { mappedValue: 'Edited', isEditedByUser: true, sourceType: 'USER_INPUT' });
+      const answer = mappings().find(m => m.fieldId === unknown);
+      Object.assign(answer, { mappedValue: 'Saved', isEditedByUser: true, sourceType: 'USER_INPUT' });
+      const resolved = questions().find(q => q.fieldId === unknown);
+      Object.assign(resolved, { isResolved: true, userResponse: 'Saved' });
+      const matcher = new FieldMatcherService(mockPrisma, mockAiAuditService);
+      await expect(matcher.matchApplicationFields(id, studentUserId, 'automatic'))
+        .rejects.toMatchObject({ code: 'MATCHING_UNAVAILABLE' });
+      const summary = await matcher.matchApplicationFields(id, studentUserId);
+      expect(summary.missingFieldsCount).toBe(4);
+      expect(mappings()).toHaveLength(7);
+      expect(questions()).toHaveLength(5);
+      expect(fieldMappingsTable.get(name.id).mappedValue).toBe('Edited');
+      expect(fieldMappingsTable.get(answer.id).mappedValue).toBe('Saved');
+      expect(missingInfoTable.get(resolved.id).userResponse).toBe('Saved');
+    } finally {
+      drafts.mockRestore();
+      ai.mockRestore();
+    }
+  });
+
+  it('finishes an automatic match with no required gaps and respects a cleared answer', async () => {
+    const id = randomUUID();
+    const fieldId = randomUUID();
+    const scholarshipId = randomUUID();
+    scholarshipsTable.set(scholarshipId, { verificationStatus: 'VERIFIED' });
+    applicationsTable.set(id, { id, scholarshipId, userId: studentUserId, status: 'DRAFT' });
+    applicationFieldsTable.set(fieldId, {
+      id: fieldId, applicationId: id, fieldKey: 'first_name', label: 'First name',
+      fieldType: 'TEXT', isRequired: true,
+    });
+    const matcher = new FieldMatcherService(mockPrisma);
+    const matched = await matcher.matchApplicationFields(id, studentUserId, 'automatic');
+    expect(matched.status).toBe('READY_FOR_REVIEW');
+    const saved = fieldMappingsTable.get(matched.mappings[0].id);
+    Object.assign(saved, { isEditedByUser: true, mappedValue: '' });
+    const rerun = await matcher.matchApplicationFields(id, studentUserId);
+    expect(rerun.status).toBe('WAITING_FOR_INPUT');
+    expect(rerun.missingFieldsCount).toBe(1);
+    expect(rerun.mappings[0].mappedValue).toBe('');
+  });
+
+  it.each(['AWAITING_APPROVAL', 'SUBMITTING', 'SUBMITTED', 'PREPARING'])(
+    'does not change a %s application during matching', async status => {
+      const id = randomUUID();
+      const scholarshipId = randomUUID();
+      scholarshipsTable.set(scholarshipId, { verificationStatus: 'VERIFIED' });
+      applicationsTable.set(id, { id, userId: studentUserId, status, scholarshipId });
+      await expect(new FieldMatcherService(mockPrisma).matchApplicationFields(id, studentUserId))
+        .rejects.toMatchObject({ code: 'MATCHING_UNAVAILABLE' });
+      expect(applicationsTable.get(id).status).toBe(status);
+    }
+  );
 
   it('accurately matches standard profile fields to application controls with high confidence and source attribution', async () => {
     const scholarshipId = randomUUID();
@@ -518,7 +610,7 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
       id: appId,
       userId: studentUserId,
       scholarshipId,
-      status: 'PREPARING',
+      status: 'READY_FOR_REVIEW',
     });
 
     const fieldId = randomUUID();

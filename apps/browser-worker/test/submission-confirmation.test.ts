@@ -3,32 +3,43 @@ import type { PrismaClient } from '@scholaris/database';
 import type { BrowserPool } from '../src/browser/browser-pool.js';
 import type { ScreenshotService } from '../src/storage/screenshot.service.js';
 import { ChallengeDetector } from '../src/security/challenge-detector.js';
-import { SubmissionGuard } from '../src/security/submission-guard.js';
+import * as reviewed from '../src/automation/reviewed-form.js';
+import { FormFiller } from '../src/automation/form-filler.js';
 import { processBrowserAutomationJob } from '../src/queue/automation.worker.js';
 
 const receipt = 'Application Submitted Successfully\nConfirmation Reference: SCH-2026-E2E';
 
 function fixture(after: string, before = 'Submit Application') {
   vi.useFakeTimers();
-  vi.spyOn(SubmissionGuard, 'findSubmissionButtons').mockResolvedValue([{ selector: '#send', text: 'Submit' }]);
+
   const detector = new ChallengeDetector();
   vi.spyOn(detector, 'detectChallenge').mockResolvedValue({
     detected: false, challengeType: null, reason: null, selectorFound: null, instructions: '',
   });
-  const click = vi.fn();
-  const button = { count: async () => 1, scrollIntoViewIfNeeded: vi.fn(), click };
+  const click = vi.fn().mockResolvedValue(true);
+  vi.spyOn(reviewed, 'captureReviewedForm').mockResolvedValue({ digest: 'digest', click, unchanged: vi.fn() });
+  vi.spyOn(FormFiller.prototype, 'fillForm').mockResolvedValue({
+    totalMapped: 1, filledCount: 1, failedCount: 0, skippedCount: 0, details: [],
+    draftSaved: false, stoppedShortOfSubmission: true, submissionButtonsFound: [],
+  });
   const invalid = vi.fn().mockResolvedValue(0);
   const page = {
-    goto: vi.fn(), title: async () => 'Test portal', screenshot: async () => Buffer.from('fixture'),
+    goto: vi.fn().mockResolvedValue({ ok: () => true }), url: () => 'https://93.184.216.34/apply', title: async () => 'Test portal', screenshot: async () => Buffer.from('fixture'),
     locator: (selector: string) => {
-      if (selector === '#send') return { first: () => button };
       if (selector === 'body') return { innerText: async () => click.mock.calls.length ? after : before };
       return { count: invalid };
     },
   };
-  const pool = { createIsolatedContext: async () => ({ page, blockedRequests: [], cleanup: vi.fn() }) };
+  const pool = { createIsolatedContext: async () => ({ page, context: { setOffline: vi.fn(), route: vi.fn() }, blockedRequests: [], cleanup: vi.fn() }) };
   const saveScreenshot = vi.fn().mockResolvedValue('proof.png');
   const application = {
+    findUnique: async () => ({
+      scholarship: { websiteUrl: page.url(), verificationStatus: 'VERIFIED' },
+      notes: 'Signed\nApproved preview: preview',
+      automationJobs: [{ id: 'preview', status: 'COMPLETED', createdAt: new Date(),
+        browserSessions: [{ lastScreenshotUrl: 'previews/student/app/preview-digest.jpg' }] }],
+      fields: [], fieldMappings: [{ mappedValue: 'Test', field: { applicationId: 'app', fieldType: 'TEXT' } }],
+    }),
     findUniqueOrThrow: async () => ({ notes: 'Consent recorded' }),
     update: vi.fn(), updateMany: vi.fn(),
   };
@@ -127,31 +138,41 @@ describe('Submission outcomes (TASK-034)', () => {
 
   it('limits the browser click wait to the remaining consent window', async () => {
     const f = fixture(receipt);
-    f.automationJob.updateMany.mockImplementation(async () => {
+    const deadline = Date.now() + 600000;
+    f.automationJob.updateMany.mockResolvedValueOnce({ count: 1 }).mockImplementation(async () => {
       vi.advanceTimersByTime(599000);
       return { count: 1 };
     });
     await f.run();
-    expect(f.click).toHaveBeenCalledWith({ timeout: 1000 });
+    expect(f.click).toHaveBeenCalledWith(deadline);
   });
 
   it('requires a new signature when approval expires during the job claim', async () => {
     const f = fixture(receipt);
     const signed = new Date();
-    f.automationJob.updateMany.mockImplementation(async () => {
+    f.automationJob.updateMany.mockResolvedValueOnce({ count: 1 }).mockImplementation(async () => {
       vi.advanceTimersByTime(600000);
       return { count: 1 };
     });
     expect((await f.run()).success).toBe(false);
     expect(f.click).not.toHaveBeenCalled();
     expect(f.automationJob.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ application: { userId: 'student', status: 'SUBMITTING', userApprovedAt: signed } }),
+      where: expect.objectContaining({ application: expect.objectContaining({ userId: 'student', status: 'SUBMITTING', userApprovedAt: signed }) }),
     }));
     expect(f.application.updateMany).toHaveBeenCalledWith({
       where: { id: 'app', userId: 'student', status: 'SUBMITTING', userApprovedAt: signed,
         automationJobs: { some: { id: 'job', attempts: 1 } } },
       data: { status: 'READY_FOR_REVIEW', userApprovedAt: null },
     });
+  });
+
+  it('restores review when the final browser check rejects a changed form', async () => {
+    const f = fixture(receipt);
+    f.click.mockResolvedValue(false);
+    expect((await f.run()).success).toBe(false);
+    expect(f.application.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { status: 'READY_FOR_REVIEW', userApprovedAt: null },
+    }));
   });
 
   it('does not click again when the attempt was already claimed', async () => {

@@ -1,3 +1,4 @@
+import * as reviewed from '../src/automation/reviewed-form.js';
 import { describe, it, expect, vi } from 'vitest';
 import type { PrismaClient } from '@scholaris/database';
 import { BrowserPool } from '../src/browser/browser-pool.js';
@@ -7,17 +8,22 @@ import { ScreenshotService } from '../src/storage/screenshot.service.js';
 import { FormFiller } from '../src/automation/form-filler.js';
 
 function setup() {
+  vi.spyOn(reviewed, 'loadReviewedDocuments').mockResolvedValue(undefined);
+  vi.spyOn(reviewed, 'captureReviewedForm').mockResolvedValue({
+    digest: 'digest', click: vi.fn(), unchanged: vi.fn().mockResolvedValue(true),
+  });
   const pool = new BrowserPool();
-  const goto = vi.fn();
-  const page = { goto, title: async () => 'Fixture', screenshot: async () => Buffer.from('test') };
+  const goto = vi.fn().mockResolvedValue({ ok: () => true });
+  const page = { goto, url: () => 'https://93.184.216.34/fixture', title: async () => 'Fixture', screenshot: async () => Buffer.from('test') };
   const context = {
-    route: vi.fn(), routeWebSocket: vi.fn(), newPage: async () => page,
+    setOffline: vi.fn(), route: vi.fn(), routeWebSocket: vi.fn(), newPage: async () => page,
     setDefaultTimeout: vi.fn(), setDefaultNavigationTimeout: vi.fn(), close: vi.fn(),
   };
   const newContext = vi.fn().mockResolvedValue(context);
   vi.spyOn(pool, 'getBrowser').mockResolvedValue({ newContext } as never);
   const screenshots = new ScreenshotService();
   vi.spyOn(screenshots, 'saveScreenshot').mockResolvedValue('fixture.png');
+  vi.spyOn(screenshots, 'savePreview').mockResolvedValue('preview.jpg');
   const detector = new ChallengeDetector();
   vi.spyOn(detector, 'detectChallenge').mockResolvedValue({
     detected: false, challengeType: null, reason: null, selectorFound: null, instructions: '',
@@ -32,13 +38,15 @@ function setup() {
     fileUrl: 'https://example.invalid/unused', name: 'File', mimeType: 'application/pdf',
   };
   const application = {
-    fieldMappings: [{ field: { fieldType: 'FILE', fieldKey: 'cv' }, mappedValue: 'doc' }],
-    applicationDocuments: [{ targetFieldKey: 'cv', document: doc }],
+    scholarship: { websiteUrl: 'https://93.184.216.34/fixture', verificationStatus: 'VERIFIED' },
+    fields: [],
+    fieldMappings: [{ field: { applicationId: 'app', fieldType: 'FILE', fieldKey: 'cv' }, mappedValue: 'doc' }],
+    applicationDocuments: [{ documentId: 'doc', targetFieldKey: 'cv', document: doc }],
   };
   const prisma = {
-    automationJob: { update: vi.fn() },
+    automationJob: { update: vi.fn(), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
     browserSession: { create: async () => ({ id: 'session' }), update: vi.fn() },
-    application: { findUnique: vi.fn().mockResolvedValue(application), update: vi.fn() },
+    application: { findUnique: vi.fn().mockResolvedValue(application), update: vi.fn(), updateMany: vi.fn() },
     document: { findUnique: vi.fn().mockResolvedValue(null) },
   };
   const run = (targetUrl = 'https://93.184.216.34/fixture') => processBrowserAutomationJob({
@@ -50,6 +58,7 @@ function setup() {
 describe('Worker access boundaries (TASK-038A)', () => {
   it('blocks unsafe initial navigation and installs browser controls before use', async () => {
     const f = setup();
+    f.application.scholarship.websiteUrl = 'file:///fixture';
     expect((await f.run('file:///fixture')).success).toBe(false);
     expect(f.goto).not.toHaveBeenCalled();
     expect(f.newContext).toHaveBeenCalledWith(expect.objectContaining({ serviceWorkers: 'block' }));
@@ -59,10 +68,26 @@ describe('Worker access boundaries (TASK-038A)', () => {
     expect(f.context.close).toHaveBeenCalledOnce();
   });
 
+  it('rejects a duplicate job before opening the browser', async () => {
+    const f = setup();
+    f.prisma.automationJob.updateMany.mockResolvedValue({ count: 0 });
+    expect((await f.run()).success).toBe(false);
+    expect(f.newContext).not.toHaveBeenCalled();
+  });
+
+  it('rejects a substituted destination before opening the browser', async () => {
+    const f = setup();
+    expect((await f.run('https://93.184.216.34/other')).success).toBe(false);
+    expect(f.newContext).not.toHaveBeenCalled();
+    expect(f.fill).not.toHaveBeenCalled();
+  });
+
   it('only forwards document metadata and the owned key to the filler', async () => {
     const f = setup();
     expect((await f.run()).success).toBe(true);
     expect(f.prisma.application.findUnique.mock.calls[0][0].where).toEqual({ id: 'app', userId: 'owner' });
+    expect(f.context.setOffline).toHaveBeenCalledWith(true);
+    expect(f.fill.mock.calls[0][2]).toMatchObject({ autoSaveDraft: false, handlePagination: false });
     expect(f.fill.mock.calls[0][1][0].document).toEqual({
       id: 'doc', name: 'File', fileKey: f.doc.fileKey, mimeType: 'application/pdf',
     });

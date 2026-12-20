@@ -79,24 +79,11 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
     expect(jobRecord?.status).toBe('COMPLETED');
   });
 
-  it('processes FILL_FORM automation job and detects input fields', async () => {
-    const html = `
-      <html>
-        <head><title>Gates Cambridge Application</title></head>
-        <body>
-          <form>
-            <input type="text" id="first_name" name="first_name" />
-            <input type="text" id="last_name" name="last_name" />
-            <input type="text" id="gpa" name="gpa" />
-          </form>
-        </body>
-      </html>
-    `;
-    const targetUrl = fixturePage(browserPool, html);
-
+  it('refuses FILL_FORM jobs carrying direct answer overrides', async () => {
+    const targetUrl = 'https://93.184.216.34/fixture';
     const result = await processBrowserAutomationJob(
       {
-        jobId: 'job-fill-1',
+        jobId: 'job-fill-1', applicationId: 'app',
         type: 'FILL_FORM',
         targetUrl,
         userId: 'user-student-1',
@@ -111,10 +98,8 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
       screenshotService
     );
 
-    expect(result.success).toBe(true);
-    expect(result.detectedFieldsCount).toBe(3);
-    expect(result.filledFieldsCount).toBe(3);
-    expect(result.screenshotPath).toBeDefined();
+    expect(result.success).toBe(false);
+    expect(result.error).toContain('Invalid preview');
   });
 
   it('strictly blocks SUBMIT_APPLICATION job when user approval is missing (Mandatory Safety Rule)', async () => {
@@ -143,11 +128,10 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
     expect(result.success).toBe(false);
     expect(result.error).toContain('Explicit student authorization required before submitting');
 
-    // Emergency screenshot should be captured for audit inspection
-    expect(result.screenshotPath).toBeDefined();
+    // Missing approval is rejected before any page opens.
+    expect(result.screenshotPath).toBeUndefined();
 
-    // Database job status marked as FAILED
-    const jobRecord = automationJobsTable.get('job-submit-unapproved');
-    expect(jobRecord?.status).toBe('FAILED');
+    // A forged delivery must not mutate a real job.
+    expect(automationJobsTable.has('job-submit-unapproved')).toBe(false);
   });
 });
