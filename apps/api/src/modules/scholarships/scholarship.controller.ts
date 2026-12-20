@@ -104,7 +104,16 @@ export class ScholarshipController {
     await verifyTurnstileToken(rawBody?.turnstileToken, request.ip);
     const fetcher =
       (request.server as any).scholarshipFetcherService || new ScholarshipFetcherService();
-    const data = await checkPublicScholarshipUrl(url, fetcher);
+    const hasAiKey = Boolean(env.GEMINI_API_KEY || env.OPENROUTER_API_KEY);
+    const aiService = hasAiKey
+      ? new AIService({
+          geminiApiKey: env.GEMINI_API_KEY,
+          geminiModel: env.GEMINI_MODEL,
+          openRouterApiKey: env.OPENROUTER_API_KEY,
+          openRouterModel: env.OPENROUTER_MODEL,
+        })
+      : undefined;
+    const data = await checkPublicScholarshipUrl(url, fetcher, aiService);
 
     return reply.status(200).send({
       success: true,

@@ -104,8 +104,20 @@ export function evaluateDomainCredibility(domain: string): DomainCredibilityResu
       };
     }
   }
+  if (/\.gov\.[a-z]{2}$/i.test(normalized)) {
+    const suffix = normalized.match(/(\.gov\.[a-z]{2})$/i)?.[1] || '.gov';
+    return {
+      domain: normalized,
+      isAcademicTld: false,
+      isGovernmentTld: true,
+      isKnownScholarshipProvider: false,
+      category: 'GOVERNMENT',
+      baseCredibilityScore: 45,
+      notes: `Official national government domain (${suffix})`,
+    };
+  }
 
-  // 3. Check Academic TLDs (.edu, .ac.uk, etc.)
+  // 3. Check Academic TLDs (.edu, .ac.uk, .edu.sa, etc.)
   for (const academicTld of ACADEMIC_DOMAINS) {
     if (normalized.endsWith(academicTld)) {
       return {
@@ -118,6 +130,18 @@ export function evaluateDomainCredibility(domain: string): DomainCredibilityResu
         notes: `Accredited university / educational institution domain (${academicTld})`,
       };
     }
+  }
+  if (/\.(edu|ac)\.[a-z]{2}$/i.test(normalized)) {
+    const suffix = normalized.match(/(\.(?:edu|ac)\.[a-z]{2})$/i)?.[1] || '.edu';
+    return {
+      domain: normalized,
+      isAcademicTld: true,
+      isGovernmentTld: false,
+      isKnownScholarshipProvider: false,
+      category: 'ACADEMIC',
+      baseCredibilityScore: 45,
+      notes: `Accredited university / educational institution domain (${suffix})`,
+    };
   }
 
   // 4. General / Commercial domain

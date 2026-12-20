@@ -1,3 +1,4 @@
+import { AIService } from '@scholaris/ai';
 import { evaluateDomainCredibility, DomainCredibilityResult } from './domain-verifier.js';
 import { ScholarshipFetcherService, FetchedWebContent } from './scholarship-fetcher.service.js';
 import { scanHeuristicRedFlags } from './scholarship-verification.service.js';
@@ -18,10 +19,17 @@ export interface PublicScholarshipCheckResult {
     https: boolean;
     ssrfSafe: true;
     pageFetched: boolean;
+    aiAnalyzed: boolean;
   };
   summary: string;
   canApply: boolean;
   requiresLoginToApply: true;
+}
+
+interface PublicAIVerdict {
+  verdict: 'VERIFIED' | 'UNCERTAIN' | 'SUSPICIOUS';
+  summary: string;
+  scamSignals?: string[];
 }
 
 /**
@@ -33,7 +41,8 @@ export async function checkPublicScholarshipUrl(
   fetcher: ScholarshipFetcherService = new ScholarshipFetcherService({
     timeoutMs: 4500,
     maxRedirects: 2,
-  })
+  }),
+  aiService?: AIService
 ): Promise<PublicScholarshipCheckResult> {
   let parsedInput: URL;
   try {
@@ -108,6 +117,66 @@ export async function checkPublicScholarshipUrl(
       : `External host is not in verified academic/government registries and blocked preview scanning (${fetchFailureReason}).`;
   }
 
+  let aiAnalyzed = false;
+
+  if (fetched && aiService && !hasSevereFlag) {
+    try {
+      const snippet = fetched.cleanText.slice(0, 3500);
+      const aiPrompt = `Evaluate whether this scholarship / application portal is legitimate or a scam.
+URL: ${finalUrl}
+Domain: ${domain} (${domainCredibility.category}: ${domainCredibility.notes})
+Page Title: ${pageTitle}
+Page Text Snippet:
+${snippet}
+
+Return strictly valid JSON:
+{
+  "verdict": "VERIFIED" | "UNCERTAIN" | "SUSPICIOUS",
+  "summary": "1-2 concise sentences explaining authenticity or risk.",
+  "scamSignals": ["optional short flag strings if suspicious"]
+}`;
+
+      const aiResult = await aiService.generateText({
+        taskType: 'VERIFICATION',
+        prompt: aiPrompt,
+        systemPrompt:
+          'You are a strict scholarship fraud analyst. Flag upfront fees, crypto/wire payment demands, or credential phishing as SUSPICIOUS. Treat accredited universities (.edu, .ac.*, .edu.*) and official government portals as VERIFIED when page content matches.',
+        temperature: 0.1,
+        maxTokens: 300,
+      });
+
+      const rawText = aiResult.data || '';
+      const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+      const parsedAi = (jsonMatch ? JSON.parse(jsonMatch[0]) : null) as PublicAIVerdict | null;
+      const aiVerdict = parsedAi?.verdict;
+      if (aiVerdict === 'VERIFIED' || aiVerdict === 'UNCERTAIN' || aiVerdict === 'SUSPICIOUS') {
+        aiAnalyzed = true;
+        if (aiVerdict === 'SUSPICIOUS') {
+          status = 'SUSPICIOUS';
+          confidenceScore = 20;
+        } else if (aiVerdict === 'VERIFIED' && scamFlags.length === 0) {
+          status = 'VERIFIED';
+          confidenceScore = isHttps ? 92 : 76;
+        } else if (aiVerdict === 'UNCERTAIN' && status !== 'SUSPICIOUS') {
+          status = 'UNCERTAIN';
+          confidenceScore = 55;
+        }
+        if (parsedAi?.summary?.trim()) {
+          summary = parsedAi.summary.trim();
+        }
+        if (Array.isArray(parsedAi?.scamSignals)) {
+          for (const sig of parsedAi.scamSignals) {
+            if (typeof sig === 'string' && sig.trim() && !scamFlags.includes(sig.trim())) {
+              scamFlags.push(sig.trim());
+            }
+          }
+        }
+      }
+    } catch {
+      // Fall back cleanly to deterministic heuristic verdict when AI is unavailable
+    }
+  }
+
   return {
     url: finalUrl,
     domain,
@@ -121,6 +190,7 @@ export async function checkPublicScholarshipUrl(
       https: isHttps,
       ssrfSafe: true,
       pageFetched: Boolean(fetched),
+      aiAnalyzed,
     },
     summary,
     canApply: status !== 'SUSPICIOUS',

@@ -32,6 +32,7 @@ interface PublicCheckResponseData {
     https: boolean;
     ssrfSafe: true;
     pageFetched: boolean;
+    aiAnalyzed?: boolean;
   };
   summary: string;
   canApply: boolean;
@@ -209,6 +210,8 @@ export function HeroChecker() {
           : 'Could not reach the Scholaris verification service. Check your connection and try again.';
       setErrorMessage(message);
     } finally {
+      setTurnstileToken('');
+      setTurnstileReset((n) => n + 1);
       if (abortRef.current === controller) {
         abortRef.current = null;
         setIsChecking(false);
@@ -417,6 +420,11 @@ export function HeroChecker() {
                 ? '404 Not Found'
                 : 'Unreachable (Host Check Only)'}
             </span>
+            {result.checks.aiAnalyzed && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
+                AI Verified
+              </span>
+            )}
             {result.scamFlags.length === 0 ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
                 Scam Phrases: None Detected
