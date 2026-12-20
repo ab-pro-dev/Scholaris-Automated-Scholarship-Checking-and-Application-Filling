@@ -11,14 +11,46 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  browser-isolation:
+    name: Smoke-test the isolated Chromium network
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test proxy restrictions and the private browser connection
+        run: bash infrastructure/scripts/check-browser-split.sh
+
   verify:
     name: Typecheck, Lint, Test & Build
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
+    services:
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: scholaris
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d scholaris"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate the browser and controller network configuration
+        run: bash infrastructure/scripts/check-browser-split.sh --config-only
 
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
@@ -39,11 +71,34 @@ jobs:
           pnpm --filter @scholaris/database db:generate
           pnpm --filter @scholaris/database db:validate
 
+      - name: Check API startup and deploy migrations twice on disposable PostgreSQL
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/scholaris
+        run: |
+          for file in Dockerfile apps/api/Dockerfile; do
+            grep -Fxq 'CMD ["node", "--import", "tsx", "dist/server.js"]' "$file"
+            if grep -Ei 'db[[:space:]]+push|accept-data-loss|migrate[[:space:]]+(reset|deploy)|^ENTRYPOINT' "$file"; then
+              exit 1
+            fi
+          done
+          pnpm --filter @scholaris/database db:deploy
+          pnpm --filter @scholaris/database db:deploy
+          pnpm --filter @scholaris/database db:status
+          pnpm --filter @scholaris/database db:diff
+
       - name: Typecheck all workspace packages
         run: pnpm -r check-types
 
       - name: Install Playwright Chromium for browser worker tests
         run: pnpm --filter @scholaris/browser-worker exec playwright install --with-deps chromium
+
+      - name: Verify concurrent extraction with disposable PostgreSQL, Redis and a local browser fixture
+        env:
+          NODE_ENV: test
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/scholaris
+          REDIS_URL: redis://127.0.0.1:6379/14
+          EXTRACTION_INTEGRATION: '1'
+        run: pnpm --filter @scholaris/api exec vitest run test/extraction-integration.test.ts
 
       - name: Run unit, integration, security & E2E tests
         env:

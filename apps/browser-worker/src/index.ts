@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url';
 import { PrismaClient } from '@scholaris/database';
 import { BrowserPool } from './browser/browser-pool.js';
 import { ScreenshotService } from './storage/screenshot.service.js';
@@ -26,6 +27,9 @@ async function bootstrap() {
 
   await screenshotService.ensureDirectory();
 
+  // Do not start consuming jobs until the production browser is reachable.
+  if (process.env.NODE_ENV === 'production') await browserPool.getBrowser();
+
   const worker = createBrowserWorker(prisma, browserPool, screenshotService);
 
   console.log('Scholaris Browser Automation Worker initialized and listening for jobs.');
@@ -42,7 +46,7 @@ async function bootstrap() {
   process.on('SIGTERM', shutdown);
 }
 
-if (process.env.NODE_ENV !== 'test' && process.argv[1]?.endsWith('index.ts')) {
+if (process.env.NODE_ENV !== 'test' && process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   bootstrap().catch((err) => {
     console.error('Browser worker fatal startup error:', err);
     process.exit(1);

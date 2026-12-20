@@ -265,9 +265,7 @@ export class ApplicationController {
   ) => {
     const userId = request.user.sub;
     const { id } = request.params;
-    if (request.body) {
-      submitApplicationSchema.parse(request.body);
-    }
+    submitApplicationSchema.parse(request.body);
     const service = this.getAppService(request);
 
     const result = await service.submitApplication(userId, id);

@@ -1,3 +1,4 @@
+import { CONTROL_ENDPOINT } from './control.js';
 import { chromium, Browser, BrowserContext, Page } from 'playwright';
 import { env } from '../config/env.js';
 import { handleFirewallRoute } from '../security/network-firewall.js';
@@ -12,54 +13,38 @@ export interface IsolatedSessionContext {
 
 export class BrowserPool {
   private browser: Browser | null = null;
-  private isInitializing: boolean = false;
+  private connecting?: Promise<Browser>;
 
   constructor(
     private readonly chromeExecutablePath: string = env.CHROME_PATH,
     private readonly isHeadless: boolean = env.BROWSER_HEADLESS
   ) {}
 
-  /**
-   * Returns or initializes the shared Chromium browser instance.
-   */
   async getBrowser(): Promise<Browser> {
-    if (this.browser && this.browser.isConnected()) {
-      return this.browser;
+    if (this.browser?.isConnected()) return this.browser;
+    if (!this.connecting) {
+      this.connecting = this.openBrowser().then(browser => {
+        this.browser = browser;
+        return browser;
+      }).finally(() => {
+        this.connecting = undefined;
+      });
+    }
+    return this.connecting;
+  }
+
+  private async openBrowser(): Promise<Browser> {
+    if (env.NODE_ENV === 'production') {
+      // Playwright discovers the current WebSocket path over the private link.
+      // A connection failure must never launch Chromium alongside vault credentials.
+      return chromium.connect(CONTROL_ENDPOINT, { timeout: env.BROWSER_TIMEOUT_MS });
     }
 
-    if (this.isInitializing) {
-      // Wait for initialization to complete
-      while (this.isInitializing) {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-      }
-      if (this.browser && this.browser.isConnected()) {
-        return this.browser;
-      }
-    }
-
-    this.isInitializing = true;
-    try {
-      const options: any = {
-        headless: this.isHeadless,
-        args: [
-          '--no-sandbox',
-          '--disable-setuid-sandbox',
-          '--disable-dev-shm-usage',
-          '--disable-gpu',
-          '--no-first-run',
-          '--disable-background-networking',
-        ],
-      };
-
-      if (fs.existsSync(this.chromeExecutablePath)) {
-        options.executablePath = this.chromeExecutablePath;
-      }
-
-      this.browser = await chromium.launch(options);
-      return this.browser;
-    } finally {
-      this.isInitializing = false;
-    }
+    return chromium.launch({
+      headless: this.isHeadless,
+      executablePath: fs.existsSync(this.chromeExecutablePath) ? this.chromeExecutablePath : undefined,
+      args: ['--disable-dev-shm-usage', '--disable-background-networking'],
+    });
   }
 
   /**
@@ -78,19 +63,8 @@ export class BrowserPool {
       locale: 'en-US',
       timezoneId: 'UTC',
       ignoreHTTPSErrors: false,
+      serviceWorkers: 'block',
     });
-
-    context.setDefaultTimeout(timeoutMs);
-    context.setDefaultNavigationTimeout(timeoutMs);
-
-    // Attach SSRF Network Firewall to every request in this context
-    await context.route('**/*', async (route, request) => {
-      await handleFirewallRoute(route, request, (url, reason) => {
-        blockedRequests.push({ url, reason });
-      });
-    });
-
-    const page = await context.newPage();
 
     const cleanup = async () => {
       try {
@@ -100,18 +74,42 @@ export class BrowserPool {
       }
     };
 
-    return {
-      context,
-      page,
-      blockedRequests,
-      cleanup,
-    };
+    try {
+      context.setDefaultTimeout(timeoutMs);
+      context.setDefaultNavigationTimeout(timeoutMs);
+
+      // Attach SSRF Network Firewall to every request in this context
+      await context.route('**/*', async (route, request) => {
+        await handleFirewallRoute(route, request, (url, reason) => {
+          blockedRequests.push({ url, reason });
+        });
+      });
+
+      // WebSocket upgrades do not pass through the HTTP route handler.
+      await context.routeWebSocket('**/*', async socket => {
+        blockedRequests.push({ url: socket.url(), reason: 'DISALLOWED_PROTOCOL' });
+        await socket.close({ code: 1008, reason: 'WebSocket connections disabled' });
+      });
+
+      const page = await context.newPage();
+
+      return {
+        context,
+        page,
+        blockedRequests,
+        cleanup,
+      };
+    } catch (error) {
+      await cleanup();
+      throw error;
+    }
   }
 
   /**
-   * Closes the underlying browser process.
+   * Disconnects the remote client or closes the local browser.
    */
   async close(): Promise<void> {
+    await this.connecting?.catch(() => undefined);
     if (this.browser) {
       try {
         await this.browser.close();

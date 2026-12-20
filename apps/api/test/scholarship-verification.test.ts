@@ -1,4 +1,6 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { checkPublicScholarshipUrl } from '../src/modules/scholarships/public-scholarship-check.js';
+import { AppError } from '@scholaris/shared';
+import { describe, vi, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { buildApp } from '../src/app.js';
@@ -157,7 +159,9 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
     async fetchSafeContent(targetUrl: string): Promise<FetchedWebContent> {
       return {
         html: `<html><body>Extracted page for ${targetUrl}</body></html>`,
-        cleanText: `Official information regarding ${targetUrl}`,
+        cleanText: targetUrl.includes('global-scholarship-awards.net')
+          ? 'Pay a processing fee to receive the scholarship.'
+          : 'Merit scholarship for eligible graduate students. The award covers full tuition. Apply by 15 June.',
         title: 'Scholarship Details',
         finalUrl: targetUrl,
         statusCode: 200,
@@ -165,6 +169,100 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       };
     }
   }
+
+  describe('Live verification evidence (TASK-037)', () => {
+    const url = 'https://awards.example.edu/apply';
+    it.each([
+      ['timeout', new Error('internal timeout details')],
+      ['missing page', new AppError('missing', 404)],
+      ['blank body', '  '],
+      ['login wall', 'Scholarships with full tuition. Please sign in to see the listing.'],
+      ['navigation only', 'Scholarships | Eligibility | Deadlines | Tuition | Home'],
+      ['captcha', 'Scholarship deadline June 15. Complete the CAPTCHA.'],
+      ['challenge', 'Verify you are human to view scholarship eligibility and deadlines.'],
+      ['unrelated content', 'Welcome to our university library.'],
+      ['title only', 'Scholarship Details'],
+    ] as const)('does not endorse a trusted host with %s', async (_, response) => {
+      const fetcher = new MockVerificationFetcher();
+      const page = await fetcher.fetchSafeContent(url);
+      const fetch = vi.spyOn(fetcher, 'fetchSafeContent');
+      if (response instanceof Error) fetch.mockRejectedValue(response);
+      else fetch.mockResolvedValue({ ...page, cleanText: response });
+      const ai = new AIService({}, mockAiProvider);
+      const generate = vi.spyOn(ai, 'generateText');
+      const result = await checkPublicScholarshipUrl(url, fetcher, ai);
+      expect(result.status).toBe('UNCERTAIN');
+      expect(result.confidenceScore).toBeLessThan(70);
+      expect(result.checks.aiAnalyzed).toBe(false);
+      expect(generate).not.toHaveBeenCalled();
+      expect(result.summary).not.toContain('internal timeout details');
+      if (response instanceof AppError) expect(result.summary).toContain('404');
+      if (response instanceof Error) expect(result.checks.pageFetched).toBe(false);
+
+      const id = randomUUID();
+      scholarshipsTable.set(id, {
+        id, websiteUrl: url, verificationStatus: 'VERIFIED',
+        verificationSummary: 'Formerly verified scholarship with full tuition and eligibility details.',
+      });
+      const audit = new AIAuditService(mockPrisma, ai);
+      const execute = vi.spyOn(audit, 'executeStructuredWithAudit');
+      const report = await new ScholarshipVerificationService(mockPrisma, audit, fetcher).verifyScholarship(id);
+      expect(report.status).toBe('UNCERTAIN');
+      expect(report.institutionMatch).toBe(false);
+      expect(scholarshipsTable.get(id).verificationStatus).toBe('UNCERTAIN');
+      expect(execute).not.toHaveBeenCalled();
+    });
+
+    it('limits a stalled response body even after HTTP 200 headers', async () => {
+      const fetcher = new ScholarshipFetcherService({
+        timeoutMs: 30, customDnsResolver: async () => ['93.184.216.34'],
+      });
+      const request = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, options) =>
+        new Response(new ReadableStream({
+          start(controller) {
+            options?.signal?.addEventListener('abort', () =>
+              controller.error(new DOMException('Timed out', 'AbortError')));
+          },
+        }))
+      );
+      try {
+        const result = await checkPublicScholarshipUrl(url, fetcher);
+        expect(request).toHaveBeenCalledOnce();
+        expect(result.status).toBe('UNCERTAIN');
+        expect(result.checks.pageFetched).toBe(false);
+      } finally {
+        request.mockRestore();
+      }
+    });
+
+    it('keeps existing fraud warnings when a recheck fails', async () => {
+      const id = randomUUID();
+      scholarshipsTable.set(id, { id, websiteUrl: url, verificationStatus: 'SUSPICIOUS' });
+      const sourceId = randomUUID();
+      scholarshipSourcesTable.set(sourceId, { id: sourceId, scholarshipId: id, scamFlagsDetected: ['FEE_REQUIRED'] });
+      const fetcher = new MockVerificationFetcher();
+      vi.spyOn(fetcher, 'fetchSafeContent').mockRejectedValue(new Error('timeout'));
+      const audit = new AIAuditService(mockPrisma, new AIService({}, mockAiProvider));
+      const report = await new ScholarshipVerificationService(mockPrisma, audit, fetcher).verifyScholarship(id);
+      expect(report.status).toBe('SUSPICIOUS');
+      expect(report.isEligibleForAutoFill).toBe(false);
+      expect(report.scamFlags).toContain('FEE_REQUIRED');
+    });
+
+    it('does not transfer domain trust across redirects or allow AI to replace it', async () => {
+      const fetcher = new MockVerificationFetcher();
+      const destination = await fetcher.fetchSafeContent('https://unconfirmed.example/apply');
+      vi.spyOn(fetcher, 'fetchSafeContent').mockResolvedValue(destination);
+      const provider = new MockVerificationAIProvider('GEMINI', 'test-model');
+      provider.setMockJson(JSON.stringify({ verdict: 'VERIFIED', summary: 'Completely safe.' }));
+      const ai = new AIService({}, provider);
+      const result = await checkPublicScholarshipUrl(url, fetcher, ai);
+      expect(result.checks.aiAnalyzed).toBe(true);
+      expect(result.domain).toBe('unconfirmed.example');
+      expect(result.status).toBe('UNCERTAIN');
+      expect(result.summary).not.toContain('Completely safe');
+    });
+  });
 
   let testUserToken: string;
   let mockAiProvider: MockVerificationAIProvider;

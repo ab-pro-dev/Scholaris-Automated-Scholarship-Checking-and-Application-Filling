@@ -48,6 +48,14 @@ describe('Mandatory Submission Guard (TASK-021)', () => {
     ).resolves.toBeUndefined();
   });
 
+  it.each(['invalid', '123', new Date(NaN), new Date(Date.now() + 3600000), new Date(Date.now() - 600000)])(
+    'blocks invalid, future or expired authorization %s',
+    async (timestamp) => {
+      await expect(SubmissionGuard.assertCanExecuteAction('SUBMIT', '#send', true, timestamp))
+        .rejects.toThrow(MandatorySubmissionApprovalError);
+    }
+  );
+
   it('allows regular form interactions like typing or navigating steps without submission approval', async () => {
     await expect(
       SubmissionGuard.assertCanExecuteAction(

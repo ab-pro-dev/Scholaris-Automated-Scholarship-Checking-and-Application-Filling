@@ -6,14 +6,59 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current Phase**: Phase 12: Production Preparation & Deployment (All Phases 0–12 Completed!)
-- **Active Task**: None (All 34 roadmap tasks `TASK-000` through `TASK-033` are Completed)
-- **Project Status**: `TASK-033: Production Containerization & CI/CD Setup` completed and verified. Created `.dockerignore`, multi-stage non-root Dockerfiles for `apps/api`, `apps/web`, and `apps/browser-worker`, production orchestration (`docker-compose.prod.yml`) with isolated internal datastore networking, GitHub Actions CI workflow (`.github/workflows/ci.yml`), and `docs/DEPLOYMENT.md` production deployment guide. Verified full stack: Prisma schema valid, 0 type errors across all 9 packages, 196/196 tests passing, and clean production builds for `@scholaris/api`, `@scholaris/browser-worker`, and `@scholaris/web`.
-- **Next Recommended Task**: Roadmap complete — ready for production deployment or live staging environment verification.
+- **Current work** TASK-039A (P06) connects application creation to portal field extraction. Live integration and visual verification remain open. TASK-038C still needs Docker runtime verification for the browser, controller and proxy.
+- **Outstanding checks** Run the worker browser suites and the previous Chromium checks for TASK-034, TASK-035 and TASK-037 in an environment that permits browser launch. TASK-036 still needs Docker and disposable PostgreSQL checks.
 
 ---
 
-## 2. Recently Completed Tasks
+## 2. Recently Completed Tasks and Active Work
+
+### TASK-039A — Application form extraction (2026-12-20)
+- Added serializable reservation, duplicate start handling and conditional recovery from queue failures. Existing populated drafts remain untouched. No schema change was needed.
+- The worker checks ownership and the stored destination before inspection. It saves field definitions without portal defaults, filling or submission. The review page checks progress for one minute and offers manual refresh.
+- All 191 local API tests and 98 focused worker tests passed. Workspace type checks and API, worker and web builds passed. Two Chromium tests were blocked at launch by a denied socket operation. The new CI test uses disposable PostgreSQL and Redis and passes the queued payload to the worker handler with a Playwright fixture. It was skipped locally.
+- A process crash between database commit and Redis publication can leave an application preparing. Recovery for interrupted dispatch and active jobs remains open.
+
+### TASK-038C — Browser outbound restrictions (2026-12-20)
+- Removed the browser's direct outbound bridge. Both Chromium networks are internal with isolated gateways. Added a separate Node proxy using built-in modules and the existing worker address policy. Proxy and browser receive no application credentials.
+- The proxy forwards HTTP on 80/8080 and tunnels HTTPS on 443/8443 to validated numeric addresses. DNS errors and mixed private/public results are denied. Chromium is configured to use the proxy and disable QUIC and non-proxied WebRTC UDP.
+- The worker build, all eight workspace type checks, targeted test compilation, 92 tests across seven worker suites and resolved Compose configuration checks passed. In-memory streams exercised the Node HTTP parser. No real portal or student document was used.
+- Added a CI smoke job for the container network and private Playwright connection. Docker socket access was denied locally. Live isolation, browser sandbox compatibility and public HTTPS navigation remain unverified.
+
+### TASK-038B — Separate Chromium runtime (2026-12-20)
+- Split the production worker image into a Node controller and a sandboxed Playwright server built with the same locked client version. Removed host IPC. The server binds to the private control alias. No application credentials, mounts or host ports are configured for Chromium.
+- Fixed the compiled controller entry point. It checks the browser connection before starting BullMQ and reconnects after a disconnect. If a context cannot be created, the job fails and the matching unattempted submission can return to review.
+- The worker build, eight workspace type checks, targeted test compilation, 66 focused tests and Compose topology checks passed. The browser package loaded independently, and compiled controller startup failed closed with the private endpoint unavailable.
+- Docker denied access to its daemon. The image builds, sandbox startup and remote upload and screenshot smoke test remain unverified. The private link relies on network membership. See the browser checks in docs/DEPLOYMENT.md.
+
+### TASK-038A — Worker request and document protections (2026-12-20)
+- Added initial navigation checks, IPv4 and IPv6 destination checks, and validation of all returned DNS addresses. Disabled service workers and WebSockets. Sites that depend on these features may need manual handling.
+- Removed stored URL downloads. Production document attachments require an owned application, matching document owner and vault key, and a complete S3 response within the shared size limit and worker timeout. Legacy URL-only documents require vault storage.
+- Worker build, eight workspace type checks, dedicated test type checks and 60 focused tests passed. DNS, storage, database and browser interactions used controlled fixtures. Three browser-pool tests stopped at Chrome launch because the environment denied a socket operation.
+- Network enforcement remains outstanding. Playwright request filtering cannot guarantee the address Chromium connects to or cover every redirect.
+
+### TASK-037 — Current scholarship page evidence (2026-12-20)
+- Both verification paths inspect the current destination. The signed-in path no longer treats a saved summary as page content. A failed recheck cannot clear an existing suspicious verdict. URL policy rejections remain errors.
+- Recognized domains still require readable text describing an award and relevant terms. These English-language rules can leave legitimate listings uncertain. They do not independently confirm a sponsor. AI cannot promote an unreadable or unrecognized page.
+- The landing page distinguishes unavailable scans from scans with no detected warnings. Existing records are updated when checked again. No bulk recheck was run.
+- Eight workspace type checks, 63 tests across four API suites and git diff checks passed. Fixtures simulated site responses, AI and database operations. Chromium rendering remains unverified.
+
+### TASK-036 — Database startup protection (2026-12-20)
+- Removed startup schema pushes from both API Dockerfiles. Both use Node with the existing tsx loader for TypeScript workspace packages.
+- Generated the PostgreSQL baseline from the unchanged schema offline. Added explicit release commands, existing database adoption guidance and CI checks for repeat deployment and schema drift.
+- Prisma validation, offline SQL regeneration and comparison, CI startup guards, Compose configuration, API compilation and Fastify readiness passed. No database was changed. Docker socket access was denied and local PostgreSQL server binaries were unavailable. CI migration tests and image startup remain unverified.
+
+### TASK-035 — Approval expiration (2026-12-20)
+- Adopted a shared ten-minute validity window. Approval requests require consentConfirmed set to true and a trimmed signature of at least three characters. Submit requests require confirmed set to true. The web client sends all three.
+- The API rejects old approvals before creating a job. The worker checks the queued timestamp against the current application and limits the click wait to the remaining time. Expiry before a click returns the matching pending application to review. An uncertain click still requires manual action.
+- The review page displays local expiry time and requests a new signature after expiration.
+- All eight workspace type checks, 25 API tests and 26 worker tests passed. Browser rendering and real queue/database integration remain unverified.
+
+### TASK-034 — Reliable submission confirmation (2026-12-20)
+- The worker requires a newly visible English acceptance message and a new labeled reference containing a digit, observed twice. Other receipt formats require manual review.
+- The worker saves the screenshot before recording success and preserves consent notes. An uncertain click, validation failure, timeout or proof failure requires manual review and clears reusable approval. The same job cannot claim a second click.
+- All eight workspace type checks passed. 15 simulated worker tests, 4 approval guard tests and 9 API submission tests passed. The API and worker tests use database doubles.
+- Chrome and cached Chromium failed to launch due to restricted socket operations. The lifecycle test and three existing browser worker tests could not exercise their pages. No external application was submitted.
 
 ### TASK-033: Production Containerization & CI/CD Setup
 - **Completed On**: 2026-11-26
@@ -673,10 +718,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-- **Task**: `TASK-001: Git Repository & Workspace Initialization`
-- **Scope**:
-  1. Initialize Git repository (`git init`) and commit documentation files.
-  2. Create comprehensive root `.gitignore`.
-  3. Activate `pnpm` via corepack (`corepack enable pnpm`).
-  4. Create root `package.json` and `pnpm-workspace.yaml`.
-- **Expected Result**: Clean Git repository with workspace structure ready for package scaffolding.
+Complete the Docker smoke test and public navigation check before enabling automation. Verify TASK-039A in CI and inspect the review states in a browser. The next proposed change is TASK-039B, connecting extracted fields to profile matching and missing information while preserving student edits.

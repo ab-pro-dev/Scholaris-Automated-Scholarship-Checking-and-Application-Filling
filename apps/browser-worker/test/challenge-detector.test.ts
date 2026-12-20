@@ -1,3 +1,4 @@
+import { fixturePage } from './fixture-page.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import { BrowserPool } from '../src/browser/browser-pool.js';
 import { ScreenshotService } from '../src/storage/screenshot.service.js';
@@ -38,7 +39,15 @@ describe('Interactive User Login & CAPTCHA Handoff Protocol (TASK-023)', () => {
         return browserSessionsTable.get(where.id) || null;
       },
     },
+    application: {
+      findUnique: async () => ({ scholarship: { websiteUrl: 'https://93.184.216.34/fixture', verificationStatus: 'VERIFIED' } }),
+      updateMany: async () => ({ count: 1 }),
+      update: async ({ where, data }: any) => {
+        return { id: where.id, status: data.status };
+      },
+    },
     automationJob: {
+      updateMany: async () => ({ count: 1 }),
       update: async ({ where, data }: any) => {
         const existing = automationJobsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
@@ -242,7 +251,7 @@ describe('Interactive User Login & CAPTCHA Handoff Protocol (TASK-023)', () => {
   });
 
   it('processes automation job and cleanly pauses when challenge is detected without failing with uncaught error', async () => {
-    const html = encodeURIComponent(`
+    const html = `
       <!DOCTYPE html>
       <html>
         <head><title>External Portal Verification</title></head>
@@ -253,12 +262,13 @@ describe('Interactive User Login & CAPTCHA Handoff Protocol (TASK-023)', () => {
           </form>
         </body>
       </html>
-    `);
-    const targetUrl = `data:text/html;charset=utf-8,${html}`;
+    `;
+    const targetUrl = fixturePage(browserPool, html);
 
     const result = await processBrowserAutomationJob(
       {
         jobId: 'job-portal-login-wall',
+        applicationId: 'app-login-wall',
         type: 'EXTRACT_FORM',
         targetUrl,
         userId: 'student-user-99',
@@ -272,8 +282,8 @@ describe('Interactive User Login & CAPTCHA Handoff Protocol (TASK-023)', () => {
     );
 
     // Automation cleanly pauses for student handoff
-    expect(result.success).toBe(false);
-    expect(result.isPausedForUser).toBe(true);
+    expect(result.success, result.error).toBe(false);
+    expect(result.isPausedForUser, result.error).toBe(true);
     expect(result.challengeType).toBe('LOGIN_REQUIRED');
     expect(result.pauseReason).toContain('requires user authentication');
     expect(result.screenshotPath).toBeDefined();

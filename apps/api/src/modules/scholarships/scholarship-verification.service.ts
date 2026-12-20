@@ -1,3 +1,4 @@
+import { inspectScholarshipPage } from './verification-evidence.js';
 import { z } from 'zod';
 import { PrismaClient, VerificationStatus, FundingType } from '@scholaris/database';
 import { AIAuditService } from '../ai/ai-audit.service.js';
@@ -96,19 +97,6 @@ export class ScholarshipVerificationService {
     private readonly fetcher: ScholarshipFetcherService = new ScholarshipFetcherService()
   ) {}
 
-  private scanHeuristicRedFlags(text: string, domain: string): string[] {
-    return scanHeuristicRedFlags(text, domain);
-  }
-
-  /**
-   * Executes authenticity verification for a scholarship:
-   * 1. Evaluates domain credibility (.edu, .gov, DAAD, Fulbright, etc.)
-   * 2. Fetches clean web content if needed
-   * 3. Runs heuristic pre-scan
-   * 4. Dispatches schema-driven prompt to AI engine with audit logging
-   * 5. Enforces safety rule (SUSPICIOUS scholarships blocked from form filling)
-   * 6. Updates PostgreSQL Scholarship & ScholarshipSource records
-   */
   async verifyScholarship(
     scholarshipId: string,
     userId?: string
@@ -122,21 +110,36 @@ export class ScholarshipVerificationService {
       throw new AppError(`Scholarship with ID '${scholarshipId}' not found`, 404, 'NOT_FOUND');
     }
 
-    const domain = new URL(scholarship.websiteUrl).hostname.toLowerCase();
+    // A saved summary may be metadata or a previous verdict, never live evidence.
+    const { page, target, limitation } = await inspectScholarshipPage(scholarship.websiteUrl, this.fetcher);
+    const domain = target.hostname.toLowerCase();
     const domainCredibility = evaluateDomainCredibility(domain);
+    const contentSnippet = page ? `${page.title} ${page.metaDescription || ''} ${page.cleanText}` : '';
+    const heuristicFlags = scanHeuristicRedFlags(contentSnippet, domain);
+    const severe = heuristicFlags.some(flag => flag === 'FEE_REQUIRED' || flag === 'CREDENTIAL_OR_BANKING_REQUEST');
 
-    // Retrieve or fetch content
-    let contentSnippet = scholarship.verificationSummary || '';
-    if (!contentSnippet || contentSnippet.length < 50) {
-      try {
-        const fetched = await this.fetcher.fetchSafeContent(scholarship.websiteUrl);
-        contentSnippet = fetched.cleanText;
-      } catch (err: any) {
-        contentSnippet = `Title: ${scholarship.title}. Provider: ${scholarship.providerName}. Domain: ${domain}`;
-      }
+    if (limitation || severe) {
+      const previousFlags = scholarship.sources.flatMap(source =>
+        Array.isArray(source.scamFlagsDetected)
+          ? source.scamFlagsDetected.filter((flag): flag is string => typeof flag === 'string')
+          : []
+      );
+      const suspicious = severe || scholarship.verificationStatus === 'SUSPICIOUS' ||
+        (heuristicFlags.length > 0 && domainCredibility.category === 'GENERAL');
+      const summary = severe
+        ? 'The page contains payment or sensitive banking requests. Do not send money or credentials.'
+        : suspicious
+        ? 'Fraud warnings remain unresolved. Do not share documents or payments.'
+        : limitation ?? 'Scholaris could not confirm this listing.';
+      return this.recordVerification(scholarshipId, scholarship.sources[0]?.id, target, {
+        status: suspicious ? 'SUSPICIOUS' : 'UNCERTAIN',
+        confidenceScore: suspicious ? 20 : 38,
+        summary,
+        evidenceNotes: limitation && limitation !== summary ? `${summary} ${limitation}` : summary,
+        institutionMatch: false,
+        scamFlags: [...new Set([...previousFlags, ...heuristicFlags])],
+      }, { model: 'not-run', latencyMs: 0, tokensUsed: 0 });
     }
-
-    const heuristicFlags = this.scanHeuristicRedFlags(contentSnippet, domain);
 
     // Construct structured verification prompt
     const prompt = `You are the lead Academic Security and Fraud Prevention Analyst for Scholaris.
@@ -145,7 +148,7 @@ Evaluate the following scholarship opportunity for authenticity, institutional c
 SCHOLARSHIP DETAILS:
 - Title: ${scholarship.title}
 - Provider / Institution: ${scholarship.providerName}
-- Target Website URL: ${scholarship.websiteUrl}
+- Target Website URL: ${target.href}
 - Domain: ${domain}
 - Domain Category: ${domainCredibility.category}
 - Domain Assessment: ${domainCredibility.notes}
@@ -186,20 +189,29 @@ Respond strictly with a valid JSON object matching the requested schema.`;
 
     const verification = aiResult.data;
 
-    // Strict security rule override: If heuristic detected upfront fee or credential request, enforce SUSPICIOUS
-    if (
-      heuristicFlags.includes('FEE_REQUIRED') ||
-      heuristicFlags.includes('CREDENTIAL_OR_BANKING_REQUEST')
-    ) {
-      if (verification.status !== 'SUSPICIOUS') {
-        verification.status = 'SUSPICIOUS';
-        verification.confidenceScore = Math.min(25, verification.confidenceScore);
-        if (!verification.scamFlags.includes('FEE_REQUIRED')) {
-          verification.scamFlags.push('FEE_REQUIRED');
-        }
-      }
+    verification.scamFlags = [...new Set([...verification.scamFlags, ...heuristicFlags])];
+    if (verification.status === 'VERIFIED' &&
+        (!verification.institutionMatch || domainCredibility.category === 'GENERAL' || verification.scamFlags.length)) {
+      verification.status = 'UNCERTAIN';
+      verification.confidenceScore = 48;
+      verification.summary = 'The page did not establish a clear sponsor match without warning signs. Verify directly with the sponsor.';
+      verification.evidenceNotes = verification.summary;
     }
+    return this.recordVerification(scholarshipId, scholarship.sources[0]?.id, target, verification, {
+      model: aiResult.model,
+      latencyMs: aiResult.latencyMs,
+      tokensUsed: aiResult.totalTokens,
+      costUSD: aiResult.costEstimate,
+    });
+  }
 
+  private async recordVerification(
+    scholarshipId: string,
+    sourceId: string | undefined,
+    target: URL,
+    verification: ScholarshipVerificationOutput,
+    aiMetrics: VerificationExecutionResult['aiMetrics']
+  ): Promise<VerificationExecutionResult> {
     // Safety rule: Any scholarship marked SUSPICIOUS strictly prohibits automated application
     const isEligibleForAutoFill = verification.status !== 'SUSPICIOUS';
 
@@ -227,10 +239,9 @@ Respond strictly with a valid JSON object matching the requested schema.`;
     });
 
     // Update or Create ScholarshipSource entry
-    const primarySource = scholarship.sources[0];
-    if (primarySource) {
+    if (sourceId) {
       await this.prisma.scholarshipSource.update({
-        where: { id: primarySource.id },
+        where: { id: sourceId },
         data: {
           institutionMatch: verification.institutionMatch,
           scamFlagsDetected: verification.scamFlags,
@@ -241,8 +252,8 @@ Respond strictly with a valid JSON object matching the requested schema.`;
       await this.prisma.scholarshipSource.create({
         data: {
           scholarshipId,
-          sourceUrl: scholarship.websiteUrl,
-          sourceDomain: domain,
+          sourceUrl: target.href,
+          sourceDomain: target.hostname,
           institutionMatch: verification.institutionMatch,
           scamFlagsDetected: verification.scamFlags,
           evidenceNotes: verification.evidenceNotes,
@@ -259,12 +270,7 @@ Respond strictly with a valid JSON object matching the requested schema.`;
       summary: verification.summary,
       evidenceNotes: verification.evidenceNotes,
       isEligibleForAutoFill,
-      aiMetrics: {
-        model: aiResult.model,
-        latencyMs: aiResult.latencyMs,
-        tokensUsed: aiResult.totalTokens,
-        costUSD: aiResult.costEstimate,
-      },
+      aiMetrics,
     };
   }
 }

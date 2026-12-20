@@ -86,13 +86,67 @@ services:
       - scholaris-internal
       - scholaris-edge
 
+  egress-proxy:
+    build:
+      context: .
+      dockerfile: apps/browser-worker/Dockerfile
+      target: egress
+    restart: always
+    init: true
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://browser-proxy:3128/').then(r => process.exit(r.status === 403 ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      browser-egress:
+        aliases: [browser-proxy]
+      proxy-outbound: {}
+
+  chromium:
+    build:
+      context: .
+      dockerfile: apps/browser-worker/Dockerfile
+      target: chromium
+    restart: always
+    init: true
+    depends_on:
+      egress-proxy:
+        condition: service_healthy
+    shm_size: 1gb
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://chromium-control:3100/json').then(r => r.json()).then(d => process.exit(d.wsEndpointPath ? 0 : 1)).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+          cpus: "2.0"
+    networks:
+      browser-control:
+        aliases: [chromium-control]
+      browser-egress: {}
+
   browser-worker:
     build:
       context: .
       dockerfile: apps/browser-worker/Dockerfile
+      target: runner
     restart: always
-    ipc: host
+    init: true
     depends_on:
+      chromium:
+        condition: service_healthy
       postgres:
         condition: service_healthy
       redis:
@@ -114,7 +168,8 @@ services:
           cpus: "2.0"
     networks:
       - scholaris-internal
-      - scholaris-edge
+      - browser-control
+      - controller-egress
 
 volumes:
   postgres_data:
@@ -125,4 +180,19 @@ networks:
   scholaris-internal:
     internal: true
   scholaris-edge:
+    driver: bridge
+
+  browser-control:
+    enable_ipv6: false
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  browser-egress:
+    enable_ipv6: false
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  proxy-outbound:
+    driver: bridge
+  controller-egress:
     driver: bridge

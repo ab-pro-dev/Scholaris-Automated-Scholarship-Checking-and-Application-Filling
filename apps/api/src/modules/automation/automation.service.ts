@@ -65,7 +65,7 @@ export class AutomationService {
         await tx.automationJob.update({
           where: { id: session.jobId },
           data: {
-            status: 'ACTIVE',
+            status: session.automationJob?.type === 'EXTRACT_FORM' ? 'QUEUED' : 'ACTIVE',
             errorLog: null,
           },
         });

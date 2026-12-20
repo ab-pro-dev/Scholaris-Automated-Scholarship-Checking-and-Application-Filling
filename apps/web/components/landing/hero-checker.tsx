@@ -25,7 +25,7 @@ interface PublicCheckResponseData {
   title: string;
   status: 'VERIFIED' | 'UNCERTAIN' | 'SUSPICIOUS';
   confidenceScore: number;
-  domainCategory: 'ACADEMIC' | 'GOVERNMENT' | 'OFFICIAL_ORG' | 'GENERAL';
+  domainCategory: 'ACADEMIC' | 'GOVERNMENT' | 'VERIFIED_PROVIDER' | 'GENERAL';
   domainNotes: string;
   scamFlags: string[];
   checks: {
@@ -45,7 +45,7 @@ const API_BASE_URL =
 const DOMAIN_CATEGORY_LABELS: Record<PublicCheckResponseData['domainCategory'], string> = {
   ACADEMIC: 'Academic Institution',
   GOVERNMENT: 'Government / Ministry',
-  OFFICIAL_ORG: 'Official Organization',
+  VERIFIED_PROVIDER: 'Known Scholarship Provider',
   GENERAL: 'General Web',
 };
 
@@ -393,13 +393,13 @@ export function HeroChecker() {
 
         {result.status === 'UNCERTAIN' && (
           <p className="rounded-md border border-amber-600/30 bg-amber-600/10 px-3.5 py-2 text-xs text-amber-800 dark:text-amber-200 leading-relaxed">
-            Sponsor could not be matched to a known academic or government registry. Confirm the scholarship directly on the university or sponsor site before applying.
+            Confirm the award, deadline and application link with the sponsor before sharing personal information.
           </p>
         )}
 
         {!result.checks.pageFetched && (
           <p className="rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] px-3.5 py-2 text-xs text-[var(--ink-2)] leading-relaxed">
-            Automated on-page text scanning could not read this portal directly—the verdict above is based on domain and transport checks.
+            Scholaris could not inspect the full page. A familiar domain alone cannot confirm the listing.
           </p>
         )}
 
@@ -410,7 +410,7 @@ export function HeroChecker() {
               Domain: {DOMAIN_CATEGORY_LABELS[result.domainCategory]}
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
-              HTTPS: {result.checks.https ? 'Verified' : 'Missing'}
+              HTTPS: {result.checks.https ? 'Yes' : 'No'}
             </span>
             <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
               Page:{' '}
@@ -418,16 +418,16 @@ export function HeroChecker() {
                 ? 'Live Page Scanned'
                 : isPageNotFound
                 ? '404 Not Found'
-                : 'Unreachable (Host Check Only)'}
+                : 'Unreadable'}
             </span>
             {result.checks.aiAnalyzed && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
-                AI Verified
+                AI analysis performed
               </span>
             )}
             {result.scamFlags.length === 0 ? (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-[var(--border)] bg-[var(--bg-subtle)]">
-                Scam Phrases: None Detected
+                {result.checks.pageFetched ? 'Scam phrases: None detected' : 'Scam phrases: Not assessed'}
               </span>
             ) : (
               result.scamFlags.map((flag) => (

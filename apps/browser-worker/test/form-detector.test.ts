@@ -1,3 +1,4 @@
+import { fixturePage } from './fixture-page.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import { BrowserPool } from '../src/browser/browser-pool.js';
 import { ScreenshotService } from '../src/storage/screenshot.service.js';
@@ -37,7 +38,20 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
       };
       return fn(txMock);
     },
+    application: {
+      findUnique: async () => ({ scholarship: { websiteUrl: 'https://93.184.216.34/fixture', verificationStatus: 'VERIFIED' } }),
+      updateMany: async () => ({ count: 1 }),
+      update: async ({ where, data }: any) => {
+        for (const field of data.fields.createMany.data) {
+          applicationFieldsTable.push({ ...field, applicationId: where.id });
+        }
+        const job = data.automationJobs.update;
+        automationJobsTable.set(job.where.id, job.data);
+        return { id: where.id, status: data.status };
+      },
+    },
     automationJob: {
+      updateMany: async () => ({ count: 1 }),
       update: async ({ where, data }: any) => {
         const existing = automationJobsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
@@ -274,7 +288,7 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
   });
 
   it('processes EXTRACT_FORM job through BullMQ worker pipeline', async () => {
-    const html = encodeURIComponent(`
+    const html = `
       <!DOCTYPE html>
       <html>
         <head><title>Fulbright Foreign Student Program</title></head>
@@ -288,8 +302,8 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
           </form>
         </body>
       </html>
-    `);
-    const targetUrl = `data:text/html;charset=utf-8,${html}`;
+    `;
+    const targetUrl = fixturePage(browserPool, html);
     const testAppId = 'app-fulbright-99';
 
     const result = await processBrowserAutomationJob(
@@ -305,7 +319,7 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
       screenshotService
     );
 
-    expect(result.success).toBe(true);
+    expect(result.success, result.error).toBe(true);
     expect(result.pageTitle).toBe('Fulbright Foreign Student Program');
     expect(result.detectedFieldsCount).toBe(2);
     expect(result.screenshotPath).toBeDefined();

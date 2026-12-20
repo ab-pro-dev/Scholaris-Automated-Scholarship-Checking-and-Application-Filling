@@ -9,6 +9,17 @@ export const APP_DESCRIPTION = 'Intelligent Scholarship Verification & Applicati
 export const API_VERSION = 'v1';
 export const API_PREFIX = `/api/${API_VERSION}`;
 
+export const SUBMISSION_APPROVAL_MS = 10 * 60 * 1000;
+
+export function isSubmissionApprovalFresh(value: Date | string | null | undefined, now = Date.now()): boolean {
+  if (!(value instanceof Date) && typeof value !== 'string') return false;
+  const date = new Date(value);
+  const age = now - date.getTime();
+  if (!(age >= 0 && age < SUBMISSION_APPROVAL_MS)) return false;
+  // Queue timestamps must match the canonical ISO representation produced by the API.
+  return typeof value !== 'string' || date.toISOString() === value;
+}
+
 export const MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024; // 10MB
 
 export const ALLOWED_DOCUMENT_MIME_TYPES: Record<string, DocumentCategory> = {

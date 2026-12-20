@@ -1,5 +1,7 @@
-import { PrismaClient } from '@scholaris/database';
-import { AppError, NotFoundError, ForbiddenError } from '@scholaris/shared';
+import { isIP } from 'node:net';
+import { isPrivateOrReservedIp } from '../scholarships/ssrf-validator.js';
+import { PrismaClient, Prisma } from '@scholaris/database';
+import { AppError, NotFoundError, ForbiddenError, isSubmissionApprovalFresh, validateSafeExternalUrl } from '@scholaris/shared';
 import {
   ApplicationReviewDTO,
   ReviewSection,
@@ -21,51 +23,99 @@ import { enqueueAutomationJob } from '../automation/automation.queue.js';
 export class ApplicationService {
   constructor(private readonly prisma: PrismaClient) {}
 
-  /**
-   * Creates or returns an existing application for a student and scholarship.
-   */
-  async createApplication(userId: string, input: CreateApplicationInput) {
-    const scholarship = await this.prisma.scholarship.findUnique({
-      where: { id: input.scholarshipId },
-    });
-
-    if (!scholarship) {
-      throw new NotFoundError('Scholarship not found');
+  async createApplication(userId: string, { scholarshipId }: CreateApplicationInput) {
+    // There is no unique index on (userId, scholarshipId). Retry serialization
+    // conflicts before publishing anything to Redis.
+    const reserve = () => this.prisma.$transaction(
+      tx => this.reserveExtraction(tx, userId, scholarshipId),
+      { isolationLevel: 'Serializable' }
+    );
+    let reservation: Awaited<ReturnType<typeof reserve>>;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        reservation = await reserve();
+        break;
+      } catch (error) {
+        if (attempt >= 2 || !(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2034') {
+          throw error;
+        }
+      }
     }
 
+    const { application, job } = reservation;
+    if (!job) return application;
+
+    const queued = await enqueueAutomationJob({
+      jobId: job.id,
+      type: 'EXTRACT_FORM',
+      applicationId: application.id,
+      scholarshipId,
+      userId,
+      targetUrl: reservation.targetUrl,
+    }).catch(() => false);
+
+    if (!queued) {
+      // Redis may have accepted a job even when its acknowledgement was lost.
+      // Only undo the reservation if a worker has not already claimed it.
+      const cancelled = await this.prisma.$transaction(async tx => {
+        const result = await tx.automationJob.updateMany({
+          where: { id: job.id, status: 'QUEUED' },
+          data: { status: 'FAILED', errorLog: 'Form extraction queue unavailable.' },
+        });
+        if (!result.count) return false;
+        await tx.application.updateMany({
+          where: { id: application.id, userId, status: 'PREPARING' },
+          data: { status: 'DRAFT' },
+        });
+        return true;
+      });
+      if (cancelled) {
+        throw new AppError('Your draft was saved. Please start the application again to retry form extraction.',
+          503, 'EXTRACTION_QUEUE_UNAVAILABLE');
+      }
+    }
+    return { ...application, extractionJobId: job.id };
+  }
+
+  private async reserveExtraction(tx: Prisma.TransactionClient, userId: string, scholarshipId: string) {
+    const scholarship = await tx.scholarship.findUnique({ where: { id: scholarshipId } });
+    if (!scholarship) throw new NotFoundError('Scholarship not found');
     if (scholarship.verificationStatus === 'SUSPICIOUS') {
-      throw new AppError(
-        'Cannot apply to a scholarship flagged as SUSPICIOUS. Applications are blocked for student safety.',
-        400,
-        'SCHOLARSHIP_SUSPICIOUS'
-      );
+      throw new AppError('Applications to suspicious scholarships are blocked for student safety.',
+        400, 'SCHOLARSHIP_SUSPICIOUS');
+    }
+    const existing = await tx.application.findFirst({
+      where: { userId, scholarshipId },
+      include: { scholarship: true, _count: { select: { fields: true } } },
+      orderBy: { createdAt: 'asc' },
+    });
+    if (existing && (existing.status !== 'DRAFT' || existing._count.fields > 0)) {
+      return { application: existing, job: null };
     }
 
-    // Check if application already exists
-    const existing = await this.prisma.application.findFirst({
-      where: {
-        userId,
-        scholarshipId: input.scholarshipId,
-      },
-      include: {
-        scholarship: true,
-      },
-    });
-
-    if (existing) {
-      return existing;
+    const targetUrl = scholarship.applicationUrl || scholarship.websiteUrl;
+    const { parsedUrl } = validateSafeExternalUrl(targetUrl);
+    const host = parsedUrl?.hostname.replace(/^\[|\]$/g, '') ?? '';
+    if (!parsedUrl || parsedUrl.username || parsedUrl.password ||
+        !['', '80', '443', '8080', '8443'].includes(parsedUrl.port) ||
+        (isIP(host) ? isPrivateOrReservedIp(host) : !host.includes('.'))) {
+      throw new AppError('The scholarship has no safe application URL.', 400, 'INVALID_APPLICATION_URL');
     }
 
-    return this.prisma.application.create({
-      data: {
-        userId,
-        scholarshipId: input.scholarshipId,
-        status: 'DRAFT',
-      },
-      include: {
-        scholarship: true,
-      },
+    const application = existing
+      ? await tx.application.update({
+          where: { id: existing.id, userId, status: 'DRAFT' },
+          data: { status: 'PREPARING' },
+          include: { scholarship: true },
+        })
+      : await tx.application.create({
+          data: { userId, scholarshipId, status: 'PREPARING' },
+          include: { scholarship: true },
+        });
+    const job = await tx.automationJob.create({
+      data: { applicationId: application.id, type: 'EXTRACT_FORM', status: 'QUEUED' },
     });
+    return { application, job, targetUrl };
   }
 
   /**
@@ -206,8 +256,13 @@ export class ApplicationService {
         filledFieldsCount: filledCount,
         unresolvedCount,
         missingCount: unresolvedCount,
-        canAuthorizeSubmission: unresolvedCount === 0 && application.status === 'READY_FOR_REVIEW',
-        completionPercentage: totalCount > 0 ? Math.round((filledCount / totalCount) * 100) : 100,
+        canAuthorizeSubmission: unresolvedCount === 0 && (
+          application.status === 'READY_FOR_REVIEW' ||
+          (application.status === 'AWAITING_APPROVAL' && !isSubmissionApprovalFresh(application.userApprovedAt))
+        ),
+        completionPercentage: totalCount > 0
+          ? Math.round((filledCount / totalCount) * 100)
+          : application.status === 'SUBMITTED' ? 100 : 0,
       },
       sections,
       attachedDocuments,
@@ -531,13 +586,14 @@ export class ApplicationService {
       );
     }
 
+    if (application.status !== 'READY_FOR_REVIEW' && application.status !== 'AWAITING_APPROVAL') {
+      throw new ForbiddenError('This application is not ready for approval.');
+    }
     const approvedAt = new Date();
-    const notes = input.consentSignature
-      ? `Digitally signed by student: ${input.consentSignature} at ${approvedAt.toISOString()}`
-      : `Student explicitly consented to submission at ${approvedAt.toISOString()}`;
+    const notes = `Digitally signed by student: ${input.consentSignature} at ${approvedAt.toISOString()}`;
 
     const updated = await this.prisma.application.update({
-      where: { id: applicationId },
+      where: { id: applicationId, userId, status: application.status },
       data: {
         userApprovedAt: approvedAt,
         status: 'AWAITING_APPROVAL',
@@ -570,6 +626,10 @@ export class ApplicationService {
       );
     }
 
+    if (application.status !== 'AWAITING_APPROVAL' || !isSubmissionApprovalFresh(application.userApprovedAt)) {
+      throw new ForbiddenError('Approval is no longer valid. Review and sign the application again.');
+    }
+
     // Safety rule: Block submission on suspicious scholarships
     if (application.scholarship.verificationStatus === 'SUSPICIOUS') {
       throw new AppError(
@@ -592,7 +652,7 @@ export class ApplicationService {
 
     // 2. Transition application status to SUBMITTING
     await this.prisma.application.update({
-      where: { id: applicationId },
+      where: { id: applicationId, userId, status: 'AWAITING_APPROVAL', userApprovedAt: application.userApprovedAt },
       data: {
         status: 'SUBMITTING',
       },

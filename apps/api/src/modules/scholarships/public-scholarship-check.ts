@@ -1,6 +1,7 @@
+import { inspectScholarshipPage } from './verification-evidence.js';
 import { AIService } from '@scholaris/ai';
 import { evaluateDomainCredibility, DomainCredibilityResult } from './domain-verifier.js';
-import { ScholarshipFetcherService, FetchedWebContent } from './scholarship-fetcher.service.js';
+import { ScholarshipFetcherService } from './scholarship-fetcher.service.js';
 import { scanHeuristicRedFlags } from './scholarship-verification.service.js';
 import { SSRFProtectionError } from './ssrf-validator.js';
 
@@ -58,21 +59,9 @@ export async function checkPublicScholarshipUrl(
     );
   }
 
-  let fetched: FetchedWebContent | null = null;
-  let fetchFailureReason: string | null = null;
-
-  try {
-    fetched = await fetcher.fetchSafeContent(rawUrl);
-  } catch (err: unknown) {
-    if (err instanceof SSRFProtectionError) {
-      throw err;
-    }
-    fetchFailureReason =
-      err instanceof Error ? err.message : 'Target site refused automated inspection';
-  }
-
-  const finalUrl = fetched?.finalUrl || parsedInput.toString();
-  const parsedFinal = new URL(finalUrl);
+  const { page: fetched, target: parsedFinal, readable, limitation } =
+    await inspectScholarshipPage(rawUrl, fetcher);
+  const finalUrl = parsedFinal.toString();
   const domain = parsedFinal.hostname.toLowerCase();
   const isHttps = parsedFinal.protocol === 'https:';
   const domainCredibility = evaluateDomainCredibility(domain);
@@ -100,26 +89,23 @@ export async function checkPublicScholarshipUrl(
     confidenceScore = domainCredibility.category === 'GENERAL' ? 28 : 48;
     summary =
       'Potentially unsafe signals (such as unofficial email contact or guarantee claims) detected. Verify directly with the sponsoring institution.';
-  } else if (domainCredibility.baseCredibilityScore >= 45) {
+  } else if (limitation) {
+    status = 'UNCERTAIN';
+    confidenceScore = 38;
+    summary = limitation;
+  } else if (domainCredibility.category !== 'GENERAL') {
     status = 'VERIFIED';
-    if (fetched) {
-      confidenceScore = isHttps ? 94 : 76;
-      summary = `${domainCredibility.notes}. Zero fee traps or credential-theft indicators found in the scanned page.`;
-    } else {
-      confidenceScore = isHttps ? 74 : 62;
-      summary = `${domainCredibility.notes}, though the live page did not allow automated reading (${fetchFailureReason}).`;
-    }
+    confidenceScore = isHttps ? 94 : 76;
+    summary = 'The page lists scholarship details on a recognized academic, government or provider domain. Check the sponsor’s current terms before applying.';
   } else {
     status = 'UNCERTAIN';
-    confidenceScore = fetched ? (isHttps ? 58 : 42) : 38;
-    summary = fetched
-      ? 'No scam payment patterns found, but the domain is outside official academic/government registries. Review sponsor proof before applying.'
-      : `External host is not in verified academic/government registries and blocked preview scanning (${fetchFailureReason}).`;
+    confidenceScore = isHttps ? 58 : 42;
+    summary = 'Scholaris could not confirm the sponsor from this domain. Check the listing on the sponsor’s official site.';
   }
 
   let aiAnalyzed = false;
 
-  if (fetched && aiService && !hasSevereFlag) {
+  if (fetched && !limitation && aiService && !hasSevereFlag) {
     try {
       const snippet = fetched.cleanText.slice(0, 3500);
       const aiPrompt = `Evaluate whether this scholarship / application portal is legitimate or a scam.
@@ -154,14 +140,13 @@ Return strictly valid JSON:
         if (aiVerdict === 'SUSPICIOUS') {
           status = 'SUSPICIOUS';
           confidenceScore = 20;
-        } else if (aiVerdict === 'VERIFIED' && scamFlags.length === 0) {
-          status = 'VERIFIED';
-          confidenceScore = isHttps ? 92 : 76;
+          summary = 'The analysis identified possible fraud. Check directly with the sponsor before sharing information.';
         } else if (aiVerdict === 'UNCERTAIN' && status !== 'SUSPICIOUS') {
           status = 'UNCERTAIN';
           confidenceScore = 55;
+          summary = 'The analysis could not confirm this listing. Check directly with the sponsor.';
         }
-        if (parsedAi?.summary?.trim()) {
+        if (aiVerdict === status && parsedAi?.summary?.trim()) {
           summary = parsedAi.summary.trim();
         }
         if (Array.isArray(parsedAi?.scamSignals)) {
@@ -177,6 +162,12 @@ Return strictly valid JSON:
     }
   }
 
+  if (status === 'VERIFIED' && scamFlags.length) {
+    status = 'UNCERTAIN';
+    confidenceScore = 48;
+    summary = 'The analysis found warning signs. Confirm the listing with the sponsor before applying.';
+  }
+
   return {
     url: finalUrl,
     domain,
@@ -189,7 +180,7 @@ Return strictly valid JSON:
     checks: {
       https: isHttps,
       ssrfSafe: true,
-      pageFetched: Boolean(fetched),
+      pageFetched: readable,
       aiAnalyzed,
     },
     summary,

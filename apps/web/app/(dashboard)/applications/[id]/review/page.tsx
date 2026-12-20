@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useState } from 'react';
+import { isSubmissionApprovalFresh, SUBMISSION_APPROVAL_MS } from '@scholaris/shared';
 import Link from 'next/link';
 import { useParams } from 'next/navigation';
 import {
@@ -107,6 +108,47 @@ export default function ApplicationReviewPage() {
     void loadReview();
   }, [loadReview]);
 
+  useEffect(() => {
+    if (review?.status !== 'PREPARING' || review.applicationId !== applicationId) return;
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout>;
+    let checks = 0;
+    const poll = async () => {
+      try {
+        const current = await getApplicationReview(applicationId);
+        if (cancelled) return;
+        if (current.status !== 'PREPARING') {
+          await loadReview();
+          return;
+        }
+        if (++checks >= 20) {
+          setErrorMessage('The portal is taking longer than expected. Refresh to check again.');
+          return;
+        }
+        timer = setTimeout(poll, 3000);
+      } catch {
+        if (!cancelled) setErrorMessage('Could not check form extraction. Refresh to try again.');
+      }
+    };
+    timer = setTimeout(poll, 3000);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [applicationId, review, loadReview]);
+
+  const approvedAt = review?.userApprovedAt;
+  const [expiredSignature, setExpiredSignature] = useState<string>();
+  useEffect(() => {
+    if (review?.status !== 'AWAITING_APPROVAL' || !approvedAt) return;
+    const delay = Date.parse(approvedAt) + SUBMISSION_APPROVAL_MS - Date.now();
+    if (!isSubmissionApprovalFresh(approvedAt)) return;
+    const timer = window.setTimeout(() => {
+      setExpiredSignature(approvedAt);
+    }, delay + 1);
+    return () => window.clearTimeout(timer);
+  }, [approvedAt, review?.status]);
+
   const handleRunMatch = async () => {
     setBusyAction('match');
     setStatusMessage('');
@@ -207,8 +249,9 @@ export default function ApplicationReviewPage() {
     setErrorMessage('');
     try {
       await approveApplicationSubmission(applicationId, consentSignature.trim());
+      setConsentChecked(false);
+      setConsentSignature('');
       await loadReview();
-      setStatusMessage('Digital consent recorded. Submission unlocked.');
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Authorization failed.'
@@ -262,7 +305,31 @@ export default function ApplicationReviewPage() {
     );
   }
 
-  const isApproved = Boolean(review.userApprovedAt);
+  if (review.status === 'PREPARING' ||
+      (review.status === 'REQUIRES_MANUAL_ACTION' && review.summary.totalFieldsCount === 0)) {
+    const preparing = review.status === 'PREPARING';
+    return (
+      <section className="max-w-2xl space-y-4">
+        <Link href="/applications" className="inline-flex items-center gap-2 text-sm underline">
+          <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to Applications
+        </Link>
+        <h1 className="font-serif text-3xl font-bold">{review.scholarship?.title}</h1>
+        <p role="status" className="text-sm leading-relaxed text-[var(--ink-2)]">
+          {preparing
+            ? 'Checking the portal for application fields. We’ll check for updates for one minute. You can also return later.'
+            : 'Scholaris could not read the form. Check the portal for a login prompt or other required steps.'}
+        </p>
+        {errorMessage && <p role="alert">{errorMessage}</p>}
+        <button type="button" className="min-h-[44px] text-sm font-semibold underline" onClick={() => void loadReview()}>
+          Refresh status
+        </button>
+      </section>
+    );
+  }
+
+  const awaiting = review.status === 'AWAITING_APPROVAL';
+  const isApproved = awaiting && approvedAt && expiredSignature !== approvedAt && isSubmissionApprovalFresh(approvedAt);
+  const canRenew = awaiting && !isApproved && review.summary.unresolvedCount === 0;
   const isSubmitted = review.status === 'SUBMITTED';
   const screenshotUrl = review.previewScreenshotUrl || null;
   const allMappedFields = (review.sections || []).flatMap((s) => s.fields || []);
@@ -289,7 +356,7 @@ export default function ApplicationReviewPage() {
 
         <button
           type="button"
-          disabled={Boolean(busyAction) || isSubmitted}
+          disabled={Boolean(busyAction) || isSubmitted || !allMappedFields.length}
           onClick={() => void handleRunMatch()}
           style={{
             backgroundColor: 'var(--primary)',
@@ -398,7 +465,7 @@ export default function ApplicationReviewPage() {
 
         {allMappedFields.length === 0 ? (
           <div className="p-6 text-sm text-[var(--ink-2)]">
-            No portal fields mapped yet. Click <strong>Run AI Field Match</strong> above once portal fields are detected.
+            No portal fields were saved. Start this application again from Scholarships to retry extraction.
           </div>
         ) : (
           <div className="divide-y divide-[var(--border-subtle)]">
@@ -614,8 +681,16 @@ export default function ApplicationReviewPage() {
             </div>
           )}
 
-          {!isApproved ? (
+          {isSubmitted || review.status === 'SUBMITTING' ? (
+            <p role="status" className="text-sm text-[var(--ink-2)]">
+              {isSubmitted ? 'Application submitted.' : 'Submission in progress. Refresh to check the result.'}
+            </p>
+          ) : !isApproved ? (
             <form onSubmit={handleApprove} className="space-y-4">
+              <p role="status" className="text-sm text-[var(--ink-2)]">
+                {canRenew && 'Your approval is no longer valid. Review and sign again. '}
+                Your signature authorizes submission for {SUBMISSION_APPROVAL_MS / 60000} minutes.
+              </p>
               <label className="flex items-start gap-2.5 text-xs text-[var(--ink-2)] cursor-pointer">
                 <input
                   type="checkbox"
@@ -652,7 +727,7 @@ export default function ApplicationReviewPage() {
 
               <button
                 type="submit"
-                disabled={Boolean(busyAction) || !review.summary?.canAuthorizeSubmission}
+                disabled={Boolean(busyAction) || (!review.summary?.canAuthorizeSubmission && !canRenew)}
                 style={{
                   backgroundColor: 'var(--primary)',
                   color: 'var(--on-primary)',
@@ -667,7 +742,7 @@ export default function ApplicationReviewPage() {
           ) : (
             <div className="space-y-3">
               <p className="rounded-md border border-emerald-600/35 bg-emerald-600/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                Consent signed. You may now execute final portal submission.
+                Approval expires at {new Date(Date.parse(approvedAt) + SUBMISSION_APPROVAL_MS).toLocaleTimeString()}.
               </p>
               <button
                 type="button"
@@ -680,7 +755,7 @@ export default function ApplicationReviewPage() {
                 className="w-full min-h-[44px] px-5 rounded-md text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 disabled:opacity-50"
               >
                 <Send className="w-4 h-4" aria-hidden="true" />
-                {isSubmitted ? 'Application Submitted' : 'Submit Approved Application'}
+                Submit Approved Application
               </button>
             </div>
           )}

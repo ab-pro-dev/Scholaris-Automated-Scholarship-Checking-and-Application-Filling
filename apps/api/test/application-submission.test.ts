@@ -136,6 +136,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
         'content-type': 'application/json',
       },
       payload: {
+        consentConfirmed: true,
         consentSignature: 'Jane Doe',
         consentHash: 'SCHOLARIS_CONSENT_HASH_123',
       },
@@ -179,6 +180,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
         'content-type': 'application/json',
       },
       payload: {
+        consentConfirmed: true,
         consentSignature: 'Alexander Wright',
         consentHash: 'SCHOLARIS_CONSENT_ALEX_99',
       },
@@ -215,6 +217,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
         'content-type': 'application/json',
       },
       payload: {
+        consentConfirmed: true,
         consentSignature: 'AB', // < 3 chars
       },
     });
@@ -242,6 +245,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
         'content-type': 'application/json',
       },
       payload: {
+        consentConfirmed: true,
         consentSignature: 'Intruder User',
       },
     });
@@ -328,6 +332,47 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
     const body = res.json();
     expect(body.success).toBe(false);
     expect(body.error.code).toBe('SCHOLARSHIP_SUSPICIOUS');
+  });
+
+  it.each(['expired', 'future', 'already submitting'])('blocks %s approval before creating a job', async (reason) => {
+    const id = randomUUID();
+    const scholarshipId = randomUUID();
+    scholarshipsTable.set(scholarshipId, { id: scholarshipId, verificationStatus: 'VERIFIED' });
+    applicationsTable.set(id, {
+      id, userId: studentUserId, scholarshipId,
+      status: reason === 'already submitting' ? 'SUBMITTING' : 'AWAITING_APPROVAL',
+      userApprovedAt: new Date(Date.now() + (reason === 'expired' ? -600000 : reason === 'future' ? 60000 : 0)),
+    });
+    const count = automationJobsTable.size;
+    const headers = { authorization: `Bearer ${studentToken}` };
+    const submit = () => app.inject({
+      method: 'POST', url: `/api/v1/applications/${id}/submit`, headers, payload: { confirmed: true },
+    });
+    expect((await submit()).statusCode).toBe(403);
+    expect(automationJobsTable.size).toBe(count);
+    const renewal = await app.inject({
+      method: 'POST', url: `/api/v1/applications/${id}/approve`, headers,
+      payload: { consentConfirmed: true, consentSignature: 'Jane Doe' },
+    });
+    if (reason === 'already submitting') {
+      expect(renewal.statusCode).toBe(403);
+    } else {
+      expect(renewal.statusCode).toBe(200);
+      expect((await submit()).statusCode).toBe(200);
+    }
+  });
+
+  it.each([
+    ['approve', { consentSignature: 'Jane Doe' }],
+    ['approve', { consentConfirmed: true, consentSignature: '   ' }],
+    ['submit', {}],
+    ['submit', undefined],
+  ] as const)('requires explicit consent for %s', async (action, payload) => {
+    const response = await app.inject({
+      method: 'POST', url: `/api/v1/applications/${randomUUID()}/${action}`,
+      headers: { authorization: `Bearer ${studentToken}` }, payload,
+    });
+    expect(response.statusCode).toBe(400);
   });
 
   it('7. Successfully enqueues SUBMIT_APPLICATION job and transitions status to SUBMITTING when approved', async () => {

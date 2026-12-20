@@ -9,10 +9,12 @@ This guide covers building, configuring, and operating **Scholaris** in producti
 | Service | Dockerfile | Port | Notes |
 | :--- | :--- | :--- | :--- |
 | **`api`** | [Dockerfile](file:///home/abpro/Documents/Scholaris/apps/api/Dockerfile) | `3001` | Fastify REST API, runs as non-root `scholaris` user, healthcheck at `/api/v1/health`. |
-| **`web`** | [Dockerfile](file:///home/abpro/Documents/Scholaris/apps/web/Dockerfile) | `3000` | Next.js 15 App Router frontend, runs as non-root `nextjs` user; requires build-time `NEXT_PUBLIC_API_URL`. |
-| **`browser-worker`** | [Dockerfile](file:///home/abpro/Documents/Scholaris/apps/browser-worker/Dockerfile) | — | Isolated Playwright v1.50.1 Chromium worker (`pwuser`), bounded memory (`2G`), consumes BullMQ jobs. |
+| **`web`** | Separate frontend deployment | `3000` | Next.js frontend requires build-time `NEXT_PUBLIC_API_URL`. |
+| **`browser-worker`** | [Controller target](../apps/browser-worker/Dockerfile) | — | Consumes BullMQ jobs and handles Prisma, vault downloads and screenshot storage. |
+| **`egress-proxy`** | [Egress target](../apps/browser-worker/Dockerfile) | Private `3128` | Validates web destinations and connects to the checked IP. No application credentials. |
+| **`chromium`** | [Browser target](../apps/browser-worker/Dockerfile) | Private `3100` | Runs the sandboxed Playwright server without application credentials or published ports. |
 
-All services are orchestrated in [docker-compose.prod.yml](file:///home/abpro/Documents/Scholaris/docker-compose.prod.yml).
+[Production Compose](../docker-compose.prod.yml) manages the API, worker and supporting services. Deploy the web frontend separately.
 
 ---
 
@@ -45,29 +47,74 @@ openssl rand -base64 48
 
 ## 3. Database Migrations & First Boot
 
-Before starting application traffic, apply Prisma schema migrations cleanly without resetting data (or push the schema on a fresh initial deployment without committed migrations):
+Both API images start the server without changing the schema. Run migrations once per release from a trusted release runner that can reach PostgreSQL. Use the release checkout with locked dependencies installed. Supply `DATABASE_URL` through the secret manager, confirm the target database and schema, and use a separate migration role. Give the running API and worker only the data permissions they need.
+
+Before a release affecting existing data, obtain explicit approval, review the SQL, verify a restorable backup, and rehearse on a restored copy. Pause incompatible writers during the change. Never use schema push, reset, or automatic data-loss acceptance as a deployment fallback.
+
+### Choose the database's starting state
+
+- **Empty database** — apply the committed migrations below. The first migration, [0_init](../packages/database/prisma/migrations/0_init/migration.sql), creates the initial schema.
+- **Existing Prisma migration history** — inspect `pnpm --filter @scholaris/database db:status` and compare the recorded history with the release. Investigate failed, missing or divergent entries before continuing. Do not mark an unrelated history as applied.
+- **Existing tables without migration history** — do not execute the initial creation SQL over those tables. Use the release containing only `0_init` to compare the live schema with that baseline. Run `pnpm --filter @scholaris/database db:diff` with read access. Exit code 0 means Prisma found no differences, 2 means drift, and 1 means an error. Stop on any nonzero result. Separately review database objects Prisma cannot compare, including custom triggers and views. Reconcile differences through an approved plan.
+
+Only after verifying an exact baseline match and receiving approval, record the existing baseline once. This writes migration metadata without executing the table creation SQL.
 
 ```bash
-# If prisma/migrations exists:
-pnpm --filter @scholaris/database exec prisma migrate deploy
-
-# Or for an initial database using schema.prisma directly:
-pnpm --filter @scholaris/database exec prisma db push
+pnpm --filter @scholaris/database exec prisma migrate resolve --applied 0_init
 ```
 
-Ensure private S3 bucket policy blocks anonymous `GetObject` / `ListBucket`; Scholaris serves documents and portal proof screenshots exclusively through short-lived cryptographic presigned URLs.
+### Apply and verify the release
 
----
+Use the target release checkout. Run each command only if the previous command succeeded.
+
+```bash
+pnpm --filter @scholaris/database db:deploy &&
+  pnpm --filter @scholaris/database db:status &&
+  pnpm --filter @scholaris/database db:diff
+```
+
+Stop the rollout on any failure. Preserve the migration logs, inspect the database and agree on recovery before retrying. An application rollback alone cannot undo schema changes. Add future changes in new reviewed migration directories and keep applied SQL immutable.
 
 ## 4. Building & Starting Production Containers
 
-```bash
-# Build all three production images and start dependencies
-docker compose -f docker-compose.prod.yml up -d --build
+For the bundled database, bring up dependencies first. For a managed database, use the configured external target. The Compose PostgreSQL service has no published port, so run release commands from a runner with access to its private network.
 
-# Check container health
+```bash
+docker compose -f docker-compose.prod.yml build api browser-worker chromium egress-proxy
+docker compose -f docker-compose.prod.yml up -d --wait postgres redis minio
+```
+
+Complete section 3 before starting the API and worker. For a private Compose database, the built API image can run Prisma as a separate one-off process. For example, check migration status with the following command using approved release credentials.
+
+```bash
+docker compose -f docker-compose.prod.yml run --rm --no-deps -w /app/packages/database api ./node_modules/.bin/prisma migrate status
+```
+
+After successful migration and verification, start the application services.
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --wait api egress-proxy chromium browser-worker
 docker compose -f docker-compose.prod.yml ps
 ```
+
+Keep the S3 bucket private and block anonymous object reads and listing.
+
+### Browser and controller checks
+
+Build the controller, browser and proxy targets from the same checkout. The browser target installs the Chromium headless shell selected by the workspace lockfile. The controller and Chromium each have a separate 2 GiB memory limit and two-CPU limit. Chromium uses 1 GiB private shared memory. The host must support unprivileged Chromium sandboxing under its container security policy. If the sandbox cannot start, stop the rollout and review host support. Keep the sandbox enabled.
+
+The controller uses HTTP discovery and a Playwright WebSocket over `browser-control`. This link has no application-level authentication or TLS. Keep it on one trusted Docker host with only these two services attached. Never publish port 3100 or route it through the public reverse proxy. Browser page WebSockets remain disabled. The controller has its own bridge for DNS and external managed services.
+
+Chromium joins only the internal `browser-control` and `browser-egress` networks. The host Docker Engine must support isolated bridge gateway mode. Never publish the proxy port. The proxy accepts HTTP on 80/8080 and HTTPS tunnels on 443/8443. It rejects restricted addresses and mixed DNS results and connects to a validated address without a second lookup. TLS terminates at the portal. Only the proxy joins `proxy-outbound`. A public service on an allowed port may still be reachable, so keep private systems off public addresses.
+
+Run the checks below before enabling production jobs. The full check uses a disposable Compose project with fixture credentials. It verifies routes, denied HTTP and CONNECT requests, an in-memory attachment and a screenshot. It does not start the API or datastores. Set `PUBLIC_SMOKE=1` for an additional HTTPS navigation to example.com without student data.
+
+```bash
+bash infrastructure/scripts/check-browser-split.sh --config-only
+bash infrastructure/scripts/check-browser-split.sh
+```
+
+If the browser fails its health check, inspect `docker compose -f docker-compose.prod.yml logs chromium`. Production startup requires a successful connection before consuming jobs. A disconnected client reconnects on the next job. Check uncertain submissions manually before retrying.
 
 ### Reverse Proxy & TLS
 Terminate TLS 1.2+ in front of ports `3000` (`web`) and `3001` (`api`) using Nginx, Caddy, or a managed cloud load balancer, forwarding `X-Forwarded-For` and `X-Forwarded-Proto`.
@@ -77,5 +124,5 @@ Terminate TLS 1.2+ in front of ports `3000` (`web`) and `3001` (`api`) using Ngi
 ## 5. Security & Operational Guardrails
 
 1. **Mandatory Submission Rule**: `SubmissionGuard` and `POST /api/v1/applications/:id/submit` strictly enforce `userApprovedAt != null`. Never disable this invariant in worker overrides.
-2. **SSRF Isolation**: Keep `postgres`, `redis`, and `minio` strictly on `scholaris-internal` (internal Docker bridge) so external browser workers cannot pivot to internal datastore subnets alongside application-layer `NetworkFirewall` checks.
-3. **CI Pipeline**: [ci.yml](file:///home/abpro/Documents/Scholaris/.github/workflows/ci.yml) runs `prisma validate`, `pnpm -r check-types`, `pnpm test` (unit, integration, E2E, and security penetration suites), and all three production builds on every push/PR to `main`.
+2. **SSRF Isolation**: Keep Chromium on the two internal networks. Verify the proxy and browser on the deployment host before enabling automation. Before enabling automation, check that each document has an owned vault key under `documents/<userId>/`. Stored URLs are no longer a download fallback.
+3. **CI Pipeline**: [ci.yml](file:///home/abpro/Documents/Scholaris/.github/workflows/ci.yml) runs `prisma validate`, `pnpm -r check-types`, `pnpm test` (unit, integration, E2E, and security penetration suites), and API and worker builds on every push/PR to `main`.

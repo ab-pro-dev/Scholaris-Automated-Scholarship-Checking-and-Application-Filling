@@ -1,4 +1,5 @@
-import { Page, ElementHandle } from 'playwright';
+import { isSubmissionApprovalFresh } from '@scholaris/shared';
+import { Page } from 'playwright';
 
 export class MandatorySubmissionApprovalError extends Error {
   constructor(message: string = 'Automated final application submission blocked: Explicit student authorization required before submitting.') {
@@ -55,6 +56,9 @@ export class SubmissionGuard {
         throw new MandatorySubmissionApprovalError(
           `Security violation: Attempted automated action on final submission target '${targetSelectorOrText}'. Explicit student authorization required before submitting applications.`
         );
+      }
+      if (!isSubmissionApprovalFresh(userApprovedAt)) {
+        throw new MandatorySubmissionApprovalError('Approval expired or invalid. Review and sign again.');
       }
     }
   }

@@ -223,9 +223,13 @@ All backend endpoints are scoped under `/api/v1` and organized into Fastify rout
 - `POST /api/v1/scholarships/:id/check-eligibility` — Trigger AI eligibility evaluation
 
 ### 4.4 Applications & Automation Endpoints
-- `POST /api/v1/applications` — Initialize application workflow
+
+Application creation reserves the application and an EXTRACT_FORM job in a serializable transaction. The API publishes the job after commit and returns an unclaimed application to DRAFT on dispatch failure. The worker claims only queued work for the owning student and checks the scholarship destination again. Successful extraction saves field definitions, marks the job complete and returns the application to DRAFT in one write. Challenges and unreadable forms require manual action. Extraction grants no permission to fill or submit.
+
+- `POST /api/v1/applications` — Reserve an empty draft and queue form extraction, or return the existing application
 - `GET /api/v1/applications/:id` — Fetch complete application status & field mappings
-- `POST /api/v1/applications/:id/prepare` — Trigger browser form extraction & AI mapping
+- `GET /api/v1/applications/:id/review` — Read preparation status and saved field definitions
+- `POST /api/v1/applications/:id/match-fields` — Match extracted fields to profile data
 - `GET /api/v1/applications/:id/missing-info` — Retrieve missing questions
 - `PUT /api/v1/applications/:id/missing-info` — Submit missing answers / select documents
 - `PUT /api/v1/applications/:id/fields` — Edit pre-filled field mappings before submission
@@ -246,14 +250,17 @@ All backend endpoints are scoped under `/api/v1` and organized into Fastify rout
    - Private IP ranges (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`, link-local, cloud metadata `169.254.169.254`) are blocked.
    - Only `http:` and `https:` protocols are accepted.
 3. **Browser Automation Sandbox**:
-   - Playwright runs inside isolated Chromium contexts with distinct user-data-dirs.
+   - Each job uses a fresh nonpersistent Playwright browser context.
    - Ephemeral browser sessions are purged after task termination.
-   - Browser workers run with no access to local API internal networks.
+   - Job navigation requires HTTP or HTTPS. The worker checks all resolved addresses, blocks service workers and WebSockets, and retrieves owned documents directly from the configured S3 bucket.
+   - Production Compose runs the BullMQ controller and sandboxed Chromium in separate containers. Only the controller receives datastore credentials. Both use the same locked Playwright version. The controller connects to the browser over the internal browser-control network before consuming jobs. It never falls back to a local production browser.
+   - The control endpoint relies on private network membership for access. Do not publish its port. Chromium has only internal networks with isolated gateways. The controller uses its own outbound bridge for DNS and managed services.
+   - The credential-free Node proxy connects the internal browser-egress network to proxy-outbound. It validates every HTTP destination or HTTPS tunnel, rejects any restricted DNS answer and uses a numeric address for the outbound socket. It leaves portal TLS intact and returns redirects to the browser for a new policy check. The deployment checks must pass before enabling production automation.
 4. **AI Privacy & Anonymization**:
    - Prompts sent to Gemini or OpenRouter sanitize government ID numbers, passwords, and sensitive financial accounts.
    - Only relevant fields required by the scholarship questions are packaged in the prompt payload.
 5. **Strict Human Approval Gate**:
-   - The application submission endpoint validates that `userApprovedAt` is non-null and generated within a valid session window before instructing Playwright to click the final submit trigger.
+   - The API accepts a signed approval for ten minutes from server time. The worker checks that the same approval is still stored for the submitting student and checks its age again before clicking. Expired approvals require a new signature.
 
 ---
 

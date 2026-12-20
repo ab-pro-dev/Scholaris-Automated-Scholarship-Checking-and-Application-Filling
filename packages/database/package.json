@@ -7,6 +7,9 @@
   "scripts": {
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
+    "db:deploy": "prisma migrate deploy",
+    "db:status": "prisma migrate status",
+    "db:diff": "prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code",
     "check-types": "tsc --noEmit"
   },
   "dependencies": {

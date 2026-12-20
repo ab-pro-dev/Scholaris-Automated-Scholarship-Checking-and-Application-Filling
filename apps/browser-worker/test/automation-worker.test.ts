@@ -1,3 +1,4 @@
+import { fixturePage } from './fixture-page.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import { BrowserPool } from '../src/browser/browser-pool.js';
 import { ScreenshotService } from '../src/storage/screenshot.service.js';
@@ -48,14 +49,14 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
   });
 
   it('processes VERIFY_URL automation job, capturing title and progress screenshot', async () => {
-    // Generate valid data URL with HTML test page
-    const html = encodeURIComponent(`
+    // Serve the HTML test page without external requests
+    const html = `
       <html>
         <head><title>DAAD Helmut-Schmidt Portal</title></head>
         <body><h1>DAAD Scholarship Application</h1></body>
       </html>
-    `);
-    const targetUrl = `data:text/html;charset=utf-8,${html}`;
+    `;
+    const targetUrl = fixturePage(browserPool, html);
 
     const result = await processBrowserAutomationJob(
       {
@@ -79,7 +80,7 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
   });
 
   it('processes FILL_FORM automation job and detects input fields', async () => {
-    const html = encodeURIComponent(`
+    const html = `
       <html>
         <head><title>Gates Cambridge Application</title></head>
         <body>
@@ -90,8 +91,8 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
           </form>
         </body>
       </html>
-    `);
-    const targetUrl = `data:text/html;charset=utf-8,${html}`;
+    `;
+    const targetUrl = fixturePage(browserPool, html);
 
     const result = await processBrowserAutomationJob(
       {
@@ -117,13 +118,13 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
   });
 
   it('strictly blocks SUBMIT_APPLICATION job when user approval is missing (Mandatory Safety Rule)', async () => {
-    const html = encodeURIComponent(`
+    const html = `
       <html>
         <head><title>Submission Page</title></head>
         <body><button type="submit">Submit Application</button></body>
       </html>
-    `);
-    const targetUrl = `data:text/html;charset=utf-8,${html}`;
+    `;
+    const targetUrl = fixturePage(browserPool, html);
 
     const result = await processBrowserAutomationJob(
       {

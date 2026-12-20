@@ -1,6 +1,7 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, vi, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
+import * as queue from '../src/modules/automation/automation.queue.js';
 import { buildApp } from '../src/app.js';
 
 describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
@@ -20,6 +21,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
 
   const mockPrisma = {
     $disconnect: async () => {},
+    $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
     scholarship: {
       findUnique: async ({ where }: any) => scholarshipsTable.get(where.id) || null,
     },
@@ -204,6 +206,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
       fundingType: 'FULL',
     });
 
+    const dispatch = vi.spyOn(queue, 'enqueueAutomationJob').mockResolvedValueOnce(true);
     // 1. Create application
     const createRes = await app.inject({
       method: 'POST',
@@ -213,6 +216,31 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
     });
     expect(createRes.statusCode).toBe(201);
     const applicationId = createRes.json().data.id;
+
+    expect(createRes.json().data.status).toBe('PREPARING');
+    const jobId = createRes.json().data.extractionJobId;
+    expect(automationJobsTable.get(jobId)).toMatchObject({ type: 'EXTRACT_FORM', status: 'QUEUED', applicationId });
+    expect(dispatch).toHaveBeenCalledExactlyOnceWith({
+      jobId, userId: studentUserId, scholarshipId, applicationId,
+      type: 'EXTRACT_FORM', targetUrl: 'https://merit.example.org/apply',
+    });
+    const repeat = await app.inject({
+      method: 'POST', url: '/api/v1/applications',
+      headers: { authorization: `Bearer ${studentToken}` }, payload: { scholarshipId },
+    });
+    expect(repeat.json().data.id).toBe(applicationId);
+    expect(dispatch).toHaveBeenCalledOnce();
+    dispatch.mockRestore();
+    const preparing = await app.inject({
+      method: 'GET', url: `/api/v1/applications/${applicationId}/review`,
+      headers: { authorization: `Bearer ${studentToken}` },
+    });
+    expect(preparing.json().data).toMatchObject({
+      status: 'PREPARING',
+      summary: { completionPercentage: 0, totalFieldsCount: 0, canAuthorizeSubmission: false },
+    });
+    applicationsTable.get(applicationId).status = 'DRAFT';
+    automationJobsTable.get(jobId).status = 'COMPLETED';
 
     // Seed extracted fields + 1 unresolved essay prompt
     const field1Id = randomUUID();

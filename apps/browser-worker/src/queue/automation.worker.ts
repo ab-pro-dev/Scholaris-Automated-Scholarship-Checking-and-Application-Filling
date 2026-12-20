@@ -1,4 +1,5 @@
 import { Worker, Job } from 'bullmq';
+import { SUBMISSION_APPROVAL_MS } from '@scholaris/shared';
 import { PrismaClient } from '@scholaris/database';
 import {
   BROWSER_AUTOMATION_QUEUE_NAME,
@@ -9,11 +10,13 @@ import {
 import { BrowserPool } from '../browser/browser-pool.js';
 import { ScreenshotService } from '../storage/screenshot.service.js';
 import { SubmissionGuard, MandatorySubmissionApprovalError } from '../security/submission-guard.js';
-import { FormDetectorService } from '../detector/form-detector.service.js';
+import { FormDetectorService, type FormDetectionResult } from '../detector/form-detector.service.js';
 import { ChallengeDetector } from '../security/challenge-detector.js';
 import { HandoffProtocolService } from '../security/handoff-protocol.service.js';
 import { FormFiller, FieldToFill } from '../automation/form-filler.js';
-import { FileUploader, DocumentPayload } from '../automation/file-uploader.js';
+import { evaluateRequestSafety } from '../security/network-firewall.js';
+import type { DocumentPayload } from '../automation/file-uploader.js';
+import { waitForReceipt } from '../automation/submission-confirmation.js';
 import { env } from '../config/env.js';
 
 export async function processBrowserAutomationJob(
@@ -26,16 +29,30 @@ export async function processBrowserAutomationJob(
   handoffService: HandoffProtocolService = new HandoffProtocolService(),
   formFiller: FormFiller = new FormFiller()
 ): Promise<AutomationJobResult> {
-  const { jobId, applicationId, type, targetUrl, userApproved, userApprovedAt } = jobData;
+  const { jobId, applicationId, type, userApproved, userApprovedAt, userId } = jobData;
+  let targetUrl = jobData.targetUrl;
+  let extracted: FormDetectionResult | undefined;
+  const extractionStatus = jobData.isResumed ? 'REQUIRES_MANUAL_ACTION' : 'PREPARING';
 
-  // 1. Update AutomationJob to ACTIVE status if record exists
-  try {
-    await prisma.automationJob.update({
-      where: { id: jobId },
-      data: { status: 'ACTIVE' },
+  if (type === 'EXTRACT_FORM') {
+    // Only a queued job belonging to this student can start a fresh inspection.
+    const claim = applicationId && userId && jobId && await prisma.automationJob.updateMany({
+      where: {
+        id: jobId, applicationId, type, status: 'QUEUED',
+        application: { userId, status: extractionStatus, fields: { none: {} } },
+      },
+      data: { status: 'ACTIVE', attempts: { increment: 1 } },
     });
-  } catch {
-    // Record might not exist in unit tests
+    if (!claim || !claim.count) {
+      return { success: false, error: 'Extraction job unavailable or already claimed.', blockedRequestsCount: 0 };
+    }
+  } else {
+    try {
+      await prisma.automationJob.update({
+        where: { id: jobId },
+        data: { status: 'ACTIVE' },
+      });
+    } catch {}
   }
 
   // 2. Create BrowserSession record
@@ -55,21 +72,41 @@ export async function processBrowserAutomationJob(
   }
 
   // 3. Obtain isolated ephemeral browser context
-  const session = await browserPool.createIsolatedContext();
+  let session: Awaited<ReturnType<BrowserPool['createIsolatedContext']>> | undefined;
 
+  let receipt: string | undefined;
+  let claimedHere = false;
+  let submissionAttempted = false;
   try {
+    if (type === 'EXTRACT_FORM') {
+      const application = await prisma.application.findUnique({
+        where: { id: applicationId, userId },
+        select: { scholarship: { select: { applicationUrl: true, websiteUrl: true, verificationStatus: true } } },
+      });
+      if (!application || application.scholarship.verificationStatus === 'SUSPICIOUS') {
+        throw new Error('Form inspection is unavailable for this scholarship.');
+      }
+      // The database, not a caller-supplied queue URL, determines the destination.
+      targetUrl = application.scholarship.applicationUrl || application.scholarship.websiteUrl;
+      if (!jobData.isResumed && targetUrl !== jobData.targetUrl) {
+        throw new Error('Scholarship destination changed before inspection.');
+      }
+    }
+    session = await browserPool.createIsolatedContext();
     // Enforce safety invariant for submission
     if (type === 'SUBMIT_APPLICATION') {
       await SubmissionGuard.assertCanExecuteAction(
         'SUBMIT',
         'final_submit_button',
-        !!userApproved,
+        userApproved === true,
         userApprovedAt
       );
     }
 
     // 4. Navigate to target URL with firewall protection
-    await session.page.goto(targetUrl, {
+    const navigation = await evaluateRequestSafety(targetUrl, true);
+    if (!navigation.allowed) throw new Error(`Blocked navigation: ${navigation.reason}`);
+    const response = await session.page.goto(targetUrl, {
       waitUntil: 'domcontentloaded',
       timeout: env.BROWSER_TIMEOUT_MS,
     });
@@ -79,6 +116,12 @@ export async function processBrowserAutomationJob(
     // 5. Detect Blocking Challenges (CAPTCHA, Login Walls, MFA)
     const challengeResult = await challengeDetector.detectChallenge(session.page);
     if (challengeResult.detected) {
+      if (type === 'EXTRACT_FORM') {
+        await prisma.application.update({
+          where: { id: applicationId, userId, status: extractionStatus },
+          data: { status: 'REQUIRES_MANUAL_ACTION' },
+        });
+      }
       const handoff = await handoffService.initiateHandoff({
         page: session.page,
         jobData,
@@ -107,85 +150,54 @@ export async function processBrowserAutomationJob(
     let filledFieldsCount = 0;
 
     if (type === 'EXTRACT_FORM') {
-      const detectionResult = await formDetector.detectAndPersist(
-        session.page,
-        applicationId || '',
-        { timeoutMs: env.BROWSER_TIMEOUT_MS }
-      );
-      detectedFieldsCount = detectionResult.totalFieldsCount;
+      if (!response?.ok()) throw new Error('The portal did not return a readable application page.');
+      extracted = await formDetector.detectFormFields(session.page, { timeoutMs: env.BROWSER_TIMEOUT_MS });
+      detectedFieldsCount = extracted.fields.length;
+      if (!detectedFieldsCount) throw new Error('No application fields found. Check the portal manually.');
     } else if (type === 'FILL_FORM') {
       const fieldsToFill: FieldToFill[] = [];
 
       // 1. Load application field mappings and attached documents from PostgreSQL
       if (applicationId) {
-        try {
-          const application = await prisma.application.findUnique({
-            where: { id: applicationId },
-            include: {
-              fieldMappings: {
-                include: {
-                  field: true,
-                },
-              },
-              applicationDocuments: {
-                include: {
-                  document: true,
-                },
-              },
-            },
-          });
+        const application = await prisma.application.findUnique({
+          where: { id: applicationId, userId: jobData.userId },
+          include: {
+            fieldMappings: { include: { field: true } },
+            applicationDocuments: { include: { document: true } },
+          },
+        });
+        if (!application) throw new Error('Application unavailable for this student.');
 
-          if (application) {
-            for (const mapping of application.fieldMappings) {
-              let documentPayload: DocumentPayload | null = null;
-
-              if (mapping.field.fieldType === 'FILE' || mapping.sourceType === 'DOCUMENT') {
-                const appDoc = application.applicationDocuments.find(
-                  (ad) => ad.targetFieldKey === mapping.field.fieldKey || ad.documentId === mapping.mappedValue
-                );
-
-                if (appDoc?.document) {
-                  documentPayload = {
-                    id: appDoc.document.id,
-                    name: appDoc.document.name,
-                    mimeType: appDoc.document.mimeType,
-                    fileKey: appDoc.document.fileKey,
-                    fileUrl: appDoc.document.fileUrl,
-                  };
-                } else if (mapping.mappedValue) {
-                  try {
-                    const doc = await prisma.document.findUnique({
-                      where: { id: mapping.mappedValue },
-                    });
-                    if (doc) {
-                      documentPayload = {
-                        id: doc.id,
-                        name: doc.name,
-                        mimeType: doc.mimeType,
-                        fileKey: doc.fileKey,
-                        fileUrl: doc.fileUrl,
-                      };
-                    }
-                  } catch {
-                    // Document lookup optional
-                  }
-                }
+        for (const mapping of application.fieldMappings) {
+          let documentPayload: DocumentPayload | null = null;
+          if (mapping.field.fieldType === 'FILE' || mapping.sourceType === 'DOCUMENT') {
+            const attachment = application.applicationDocuments.find(
+              ad => ad.targetFieldKey === mapping.field.fieldKey || ad.documentId === mapping.mappedValue
+            );
+            const doc = attachment?.document ?? (mapping.mappedValue
+              ? await prisma.document.findUnique({
+                  where: { id: mapping.mappedValue, userId: jobData.userId },
+                })
+              : null);
+            if (!doc && mapping.mappedValue) throw new Error('Document unavailable for this student.');
+            if (doc) {
+              if (doc.userId !== jobData.userId || !doc.fileKey.startsWith(`documents/${jobData.userId}/`)) {
+                throw new Error('Document unavailable for this student.');
               }
-
-              fieldsToFill.push({
-                fieldId: mapping.fieldId,
-                fieldKey: mapping.field.fieldKey,
-                label: mapping.field.label,
-                fieldType: mapping.field.fieldType,
-                value: mapping.mappedValue,
-                options: mapping.field.options as string[] | null,
-                pageNumber: mapping.field.pageNumber,
-                document: documentPayload,
-              });
+              documentPayload = { id: doc.id, name: doc.name, mimeType: doc.mimeType, fileKey: doc.fileKey };
             }
           }
-        } catch {
-          // In unit tests Prisma queries might be mocked or omitted
+
+          fieldsToFill.push({
+            fieldId: mapping.fieldId,
+            fieldKey: mapping.field.fieldKey,
+            label: mapping.field.label,
+            fieldType: mapping.field.fieldType,
+            value: mapping.mappedValue,
+            options: mapping.field.options as string[] | null,
+            pageNumber: mapping.field.pageNumber,
+            document: documentPayload,
+          });
         }
       }
 
@@ -214,6 +226,9 @@ export async function processBrowserAutomationJob(
         handlePagination: true,
       });
 
+      if (fillSummary.details.some(field => field.fieldType === 'FILE' && field.status === 'FAILED')) {
+        throw new Error('Document attachment failed. Check the vault and retry.');
+      }
       detectedFieldsCount = fillSummary.totalMapped;
       filledFieldsCount = fillSummary.filledCount;
 
@@ -221,7 +236,7 @@ export async function processBrowserAutomationJob(
       if (applicationId) {
         try {
           await prisma.application.update({
-            where: { id: applicationId },
+            where: { id: applicationId, userId: jobData.userId },
             data: { status: 'READY_FOR_REVIEW' },
           });
         } catch {
@@ -233,7 +248,7 @@ export async function processBrowserAutomationJob(
       await SubmissionGuard.assertCanExecuteAction(
         'SUBMIT',
         'final_submit',
-        !!userApproved,
+        userApproved === true,
         userApprovedAt
       );
 
@@ -264,45 +279,27 @@ export async function processBrowserAutomationJob(
         throw new Error('Could not find final submission button on scholarship application page.');
       }
 
-      // 3. Click final submit button
-      await submitButtonLocator.scrollIntoViewIfNeeded().catch(() => {});
-      await submitButtonLocator.click();
+      if (!applicationId) throw new Error('Submission requires an application ID.');
+      await submitButtonLocator.scrollIntoViewIfNeeded();
+      const before = await session.page.locator('body').innerText();
 
-      // 4. Wait for submission confirmation state
-      try {
-        await Promise.race([
-          session.page.waitForNavigation({ timeout: 10000 }).catch(() => {}),
-          session.page.waitForSelector(
-            '[class*="success"], [id*="success"], [class*="confirmation"], h1:has-text("Thank"), h2:has-text("Thank"), :has-text("Application Submitted")',
-            { timeout: 10000 }
-          ).catch(() => {}),
-          session.page.waitForTimeout(3000),
-        ]);
-      } catch {}
-
-      // 5. Inspect page for confirmation text or application reference code
-      let confirmationEvidence = '';
-      try {
-        confirmationEvidence = await session.page.evaluate(() => {
-          const text = document.body.innerText || '';
-          const match = text.match(/(reference|confirmation|application|submission)\s*(number|id|code|#)?[:\s]*([a-zA-Z0-9_-]{4,30})/i);
-          return match ? match[0] : '';
-        });
-      } catch {}
-
-      // 6. Update PostgreSQL Application status to SUBMITTED
-      if (applicationId) {
-        try {
-          await prisma.application.update({
-            where: { id: applicationId },
-            data: {
-              status: 'SUBMITTED',
-              submittedAt: new Date(),
-              notes: confirmationEvidence ? `Confirmed with reference: ${confirmationEvidence}` : undefined,
-            },
-          });
-        } catch {}
-      }
+      // A stalled worker can receive the same BullMQ job again after a click.
+      const claim = await prisma.automationJob.updateMany({
+        where: {
+          id: jobId, applicationId, type, attempts: 0,
+          application: { userId: jobData.userId, status: 'SUBMITTING', userApprovedAt },
+        },
+        data: { attempts: { increment: 1 } },
+      });
+      if (!claim.count) throw new Error('Submission already attempted or job unavailable.');
+      claimedHere = true;
+      // Navigation and the database claim can outlast a once-valid approval.
+      await SubmissionGuard.assertCanExecuteAction('SUBMIT', 'final_submit', userApproved === true, userApprovedAt);
+      const remaining = new Date(userApprovedAt!).getTime() + SUBMISSION_APPROVAL_MS - Date.now();
+      if (remaining <= 0) throw new MandatorySubmissionApprovalError('Approval expired. Sign again.');
+      submissionAttempted = true;
+      await submitButtonLocator.click({ timeout: Math.min(remaining, env.BROWSER_TIMEOUT_MS) });
+      receipt = await waitForReceipt(session.page, before, Math.min(env.BROWSER_TIMEOUT_MS, 10000));
     }
 
     // Capture success / filled form / submission proof screenshot
@@ -319,16 +316,42 @@ export async function processBrowserAutomationJob(
       screenshotTag
     );
 
-    // Link submissionProofUrl if submitting
-    if (type === 'SUBMIT_APPLICATION' && applicationId) {
-      try {
-        await prisma.application.update({
-          where: { id: applicationId },
-          data: {
-            submissionProofUrl: screenshotPath,
-          },
-        });
-      } catch {}
+    if (extracted && applicationId) {
+      // One nested write commits the job, field metadata and draft state. Never
+      // replace fields that may already have student answers or mappings.
+      await prisma.application.update({
+        where: {
+          id: applicationId, userId, status: extractionStatus, fields: { none: {} },
+          scholarship: { verificationStatus: { not: 'SUSPICIOUS' } },
+        },
+        data: {
+          status: 'DRAFT',
+          fields: { createMany: { data: extracted.fields.map(field => ({
+            fieldKey: field.fieldKey.slice(0, 255), label: field.label.slice(0, 255),
+            fieldType: field.fieldType, isRequired: field.isRequired,
+            pageNumber: field.pageNumber, options: field.options ?? undefined,
+          })) } },
+          automationJobs: { update: { where: { id: jobId, status: 'ACTIVE' }, data: { status: 'COMPLETED' } } },
+        },
+      });
+    }
+
+    // Save proof and status together, preserving the student's consent notes.
+    if (type === 'SUBMIT_APPLICATION') {
+      if (!applicationId || !receipt) throw new Error('Missing submission evidence.');
+      const application = await prisma.application.findUniqueOrThrow({
+        where: { id: applicationId, userId: jobData.userId, status: 'SUBMITTING' },
+        select: { notes: true },
+      });
+      await prisma.application.update({
+        where: { id: applicationId, userId: jobData.userId, status: 'SUBMITTING' },
+        data: {
+          status: 'SUBMITTED',
+          submittedAt: new Date(),
+          submissionProofUrl: screenshotPath,
+          notes: [application.notes, `Confirmed with reference: ${receipt}`].filter(Boolean).join('\n'),
+        },
+      });
     }
 
     // 6. Update records to COMPLETED
@@ -344,12 +367,14 @@ export async function processBrowserAutomationJob(
       } catch {}
     }
 
-    try {
-      await prisma.automationJob.update({
-        where: { id: jobId },
-        data: { status: 'COMPLETED' },
-      });
-    } catch {}
+    if (!extracted) {
+      try {
+        await prisma.automationJob.update({
+          where: { id: jobId },
+          data: { status: 'COMPLETED' },
+        });
+      } catch {}
+    }
 
     return {
       success: true,
@@ -362,12 +387,53 @@ export async function processBrowserAutomationJob(
   } catch (err: any) {
     let screenshotPath: string | undefined;
 
+    if (type === 'EXTRACT_FORM' && applicationId) {
+      await prisma.application.updateMany({
+        where: { id: applicationId, userId, status: extractionStatus, automationJobs: { some: { id: jobId, status: 'ACTIVE' } } },
+        data: { status: 'REQUIRES_MANUAL_ACTION' },
+      });
+    }
+
+    if (type === 'SUBMIT_APPLICATION' && applicationId && !submissionAttempted &&
+        (err instanceof MandatorySubmissionApprovalError || !session || session.page.isClosed?.()) && userApprovedAt &&
+        Number.isFinite(new Date(userApprovedAt).getTime())) {
+      // A delayed job must never invalidate a newer signature.
+      try {
+        await prisma.application.updateMany({
+          where: {
+            id: applicationId,
+            userId: jobData.userId,
+            status: 'SUBMITTING',
+            userApprovedAt: new Date(userApprovedAt),
+            automationJobs: { some: { id: jobId, attempts: claimedHere ? 1 : 0 } },
+          },
+          data: { status: 'READY_FOR_REVIEW', userApprovedAt: null },
+        });
+      } catch {
+        console.error(`Could not restore review for expired submission job ${jobId}`);
+      }
+    }
+    if (submissionAttempted && applicationId) {
+      // A click can reach the portal even when Playwright or proof storage fails.
+      // Never replay it or overwrite an already confirmed submission.
+      try {
+        await prisma.application.updateMany({
+          where: { id: applicationId, userId: jobData.userId, status: 'SUBMITTING' },
+          data: { status: 'REQUIRES_MANUAL_ACTION', userApprovedAt: null },
+        });
+      } catch {
+        console.error(`Could not persist manual review for submission job ${jobId}`);
+      }
+    }
+
     // Capture emergency error screenshot
-    try {
-      const errorBuffer = await session.page.screenshot({ fullPage: false });
-      screenshotPath = await screenshotService.saveScreenshot(errorBuffer, jobId, 'error');
-    } catch {
-      // Ignored if browser closed prematurely
+    if (session) {
+      try {
+        const errorBuffer = await session.page.screenshot({ fullPage: false });
+        screenshotPath = await screenshotService.saveScreenshot(errorBuffer, jobId, 'error');
+      } catch {
+        // A disconnected browser cannot provide an error screenshot.
+      }
     }
 
     const isSecurityError = err instanceof MandatorySubmissionApprovalError;
@@ -388,7 +454,7 @@ export async function processBrowserAutomationJob(
 
     try {
       await prisma.automationJob.update({
-        where: { id: jobId },
+        where: { id: jobId, ...(type === 'EXTRACT_FORM' && { status: 'ACTIVE' }) },
         data: {
           status: 'FAILED',
           errorLog: err.message,
@@ -400,11 +466,11 @@ export async function processBrowserAutomationJob(
       success: false,
       error: err.message,
       screenshotPath,
-      blockedRequestsCount: session.blockedRequests.length,
+      blockedRequestsCount: session?.blockedRequests.length ?? 0,
     };
   } finally {
     // 7. Guaranteed Ephemeral Context Cleanup (0 leaks)
-    await session.cleanup();
+    await session?.cleanup();
   }
 }
 

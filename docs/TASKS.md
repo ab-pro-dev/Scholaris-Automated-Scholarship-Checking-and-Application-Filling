@@ -22,6 +22,8 @@ Tasks must be executed sequentially following their defined dependencies.
 | **Phase 10** | Student Dashboard, Tracking & Admin Panel | Pending |
 | **Phase 11** | End-to-End Integration, Security & Performance | Pending |
 | **Phase 12** | Deployment & Infrastructure Readiness | Pending |
+| **Phase 13** | Submission safety and database protection | In Progress |
+| **Phase 14** | Scholarship verification and eligibility accuracy | In Progress |
 
 ---
 
@@ -426,3 +428,69 @@ Tasks must be executed sequentially following their defined dependencies.
   2. CI workflow runs type checks, linter, and automated test suite on every commit/PR.
   3. Production environment configuration guidelines documented.
 - **Status**: Completed
+
+
+---
+
+## Phase 13: Submission safety and database protection
+
+### TASK-034: Reliable submission confirmation
+- **Depends on** TASK-028
+- **Status** In Progress — implemented, awaiting Chromium verification
+- **Acceptance criteria**
+  1. Require a new explicit portal receipt and save its reference, screenshot and submission time while preserving consent notes.
+  2. Route validation failures, timeouts and ambiguous post-click outcomes to manual review without reporting success or repeating the same job's click.
+  3. Verify success, failure and ambiguity with controlled fixtures only. Run the local Chromium lifecycle test before marking complete.
+
+### TASK-035: Expire submission approval (P02)
+- **Status** In Progress — API and worker checks passed, browser verification pending
+- **Acceptance criteria**
+  1. Require affirmative consent, a signed name and explicit final confirmation.
+  2. Reject missing, future, malformed and expired approvals. Use a ten-minute window from the server's signature time.
+  3. Check the stored approval at the worker claim and cap the click wait at expiry.
+  4. Show expiry and allow fresh consent on the review page. Verify this transition in a browser.
+
+### TASK-036: Separate production startup from database migrations (P03)
+- **Status** Startup fix verified locally. Container and PostgreSQL verification pending.
+- **Acceptance criteria**
+  1. Both production API commands start the server without changing the database schema.
+  2. Provide an offline-generated baseline and document deployment, existing database checks, approval and recovery.
+  3. Verify repeat deployment and schema alignment on disposable PostgreSQL in CI.
+
+
+---
+
+## Phase 14: Scholarship verification and eligibility accuracy
+
+### TASK-037: Require current page evidence for scholarship verification (P04)
+- **Status** Completed for the verification logic and API checks. Visual review of the landing page wording remains pending.
+- **Acceptance criteria**
+  1. Public and authenticated checks cannot verify a listing from a domain or saved summary alone.
+  2. Failed or insufficient inspections return UNCERTAIN unless fraud evidence warrants SUSPICIOUS. URL safety rejections remain blocked.
+  3. Explain missing evidence and test failed, blocked, sparse, suspicious and readable pages, redirects and timeouts.
+
+
+## TASK-038 — Browser isolation (P05)
+
+### TASK-038A: Worker request and document protections
+- **Status** Implemented and verified with controlled fixtures. Chromium integration pending.
+- Reject unsafe job navigation, disallowed routed requests and DNS answer sets containing restricted addresses. Disable service workers and WebSocket connections in automation contexts.
+- Scope application and document lookup to the student, read bounded objects from the configured vault, and fail on attachment errors without using stored download URLs.
+- Verify real Playwright request behavior when Chromium can launch.
+
+### TASK-038B: Separate Chromium from the automation controller
+- **Status** Implemented. Compose checks and controlled tests passed. Live container verification pending.
+- Verify the locked browser runtime, controller startup, recovery from disconnects and remote fixture upload using the deployment checks.
+- Keep storage credentials, database and queue access in the controller. Provide a private Playwright connection to a separate browser container.
+
+### TASK-038C: Enforce and verify network isolation
+- **Status** In Progress. Application and Compose changes verified offline. Docker runtime checks pending.
+- Run the browser isolation job and verify supported public navigation on the target host before marking complete.
+- Restrict internet egress at connection time and verify browser isolation from internal services, private ranges and metadata while preserving supported scholarship workflows.
+
+## TASK-039 — Application automation (P06)
+
+### TASK-039A: Connect application creation to form extraction
+- **Status** In Progress. Implementation and offline checks passed. Live integration and visual review are pending.
+- Reserve one extraction for a student's new or empty draft, preserve existing fields and report queue failures. Save field definitions without filling or submitting anything.
+- Verify concurrent starts with disposable PostgreSQL and Redis, then process the queued payload against a Chromium fixture. Check preparing and manual action states on the review page.

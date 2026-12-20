@@ -1,3 +1,5 @@
+import { Readable } from 'node:stream';
+import { MAX_FILE_SIZE_BYTES } from '@scholaris/shared';
 import { Page } from 'playwright';
 import { S3Client, GetObjectCommand } from '@aws-sdk/client-s3';
 import { env } from '../config/env.js';
@@ -7,7 +9,6 @@ export interface DocumentPayload {
   name: string;
   mimeType: string;
   fileKey: string;
-  fileUrl?: string | null;
   buffer?: Buffer;
 }
 
@@ -46,48 +47,50 @@ export class FileUploader {
     }
   }
 
-  /**
-   * Safely downloads the document binary buffer from S3 or provided URL.
-   */
+  /** Only the configured vault can supply remote documents. */
   async fetchDocumentBuffer(doc: DocumentPayload): Promise<Buffer> {
-    if (doc.buffer && doc.buffer.length > 0) {
-      return doc.buffer;
+    if (doc.buffer?.length) return doc.buffer;
+    if (this.customBufferLoader) return this.customBufferLoader(doc);
+
+    if (!this.s3Client || !/^documents\/[a-zA-Z0-9_-]+\/[a-zA-Z0-9_-][a-zA-Z0-9._-]*$/.test(doc.fileKey)) {
+      throw new Error('Invalid document storage key or unavailable vault.');
     }
 
-    if (this.customBufferLoader) {
-      return await this.customBufferLoader(doc);
-    }
-
-    // Try direct S3 download
-    if (this.s3Client && doc.fileKey) {
-      try {
-        const command = new GetObjectCommand({
-          Bucket: env.S3_BUCKET,
-          Key: doc.fileKey,
-        });
-        const response = await this.s3Client.send(command);
-        if (response.Body) {
-          const bytes = await response.Body.transformToByteArray();
-          return Buffer.from(bytes);
-        }
-      } catch (err: any) {
-        console.warn(`Direct S3 download failed for key ${doc.fileKey}: ${err.message}. Trying URL fallback...`);
+    const abort = new AbortController();
+    let stream: Readable | undefined;
+    const timeout = setTimeout(() => {
+      abort.abort();
+      stream?.destroy(new Error('Vault read timed out.'));
+    }, env.BROWSER_TIMEOUT_MS);
+    try {
+      const response = await this.s3Client.send(
+        new GetObjectCommand({ Bucket: env.S3_BUCKET, Key: doc.fileKey }),
+        { abortSignal: abort.signal }
+      );
+      if (!(response.Body instanceof Readable)) throw new Error('Missing object stream.');
+      stream = response.Body;
+      if (abort.signal.aborted || (response.ContentLength ?? 0) > MAX_FILE_SIZE_BYTES) {
+        throw new Error('Missing or oversized object.');
       }
-    }
-
-    // Fallback to fileUrl via fetch if provided
-    if (doc.fileUrl) {
-      const response = await fetch(doc.fileUrl);
-      if (!response.ok) {
-        throw new Error(`Failed to download document from URL: HTTP ${response.status}`);
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of stream) {
+        size += chunk.byteLength;
+        if (size > MAX_FILE_SIZE_BYTES) throw new Error('Oversized document.');
+        chunks.push(Buffer.from(chunk));
       }
-      const arrayBuffer = await response.arrayBuffer();
-      return Buffer.from(arrayBuffer);
+      if (!size || (response.ContentLength !== undefined && response.ContentLength !== size)) {
+        throw new Error('Incomplete object.');
+      }
+      return Buffer.concat(chunks, size);
+    } catch {
+      abort.abort();
+      // Storage errors may contain sensitive object names or signed URLs.
+      throw new Error('Unable to retrieve a complete document from the vault.');
+    } finally {
+      clearTimeout(timeout);
+      stream?.destroy();
     }
-
-    throw new Error(
-      `Cannot retrieve document buffer for '${doc.name}' (${doc.id}): No S3 access or download URL available.`
-    );
   }
 
   /**

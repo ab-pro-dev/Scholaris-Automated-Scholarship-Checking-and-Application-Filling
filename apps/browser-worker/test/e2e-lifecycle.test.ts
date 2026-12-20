@@ -1,3 +1,4 @@
+import { waitForReceipt } from '../src/automation/submission-confirmation.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -173,7 +174,9 @@ describe('E2E Browser Automation Lifecycle on Mock Scholarship Portal (TASK-031)
         SubmissionGuard.assertCanExecuteAction('SUBMIT', '#final-submit', true, new Date())
       ).resolves.toBeUndefined();
 
+      const before = await session.page.locator('body').innerText();
       await session.page.click('#final-submit');
+      await expect(waitForReceipt(session.page, before, 3000)).resolves.toBe('SCH-2026-E2E');
       await session.page.waitForSelector('#confirmation-banner', { state: 'visible', timeout: 3000 });
 
       const confirmationText = await session.page.textContent('#confirmation-banner');

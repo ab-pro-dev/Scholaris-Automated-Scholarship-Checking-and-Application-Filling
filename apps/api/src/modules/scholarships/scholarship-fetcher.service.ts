@@ -62,8 +62,6 @@ export class ScholarshipFetcherService {
           },
         });
 
-        clearTimeout(timer);
-
         // 3. Handle Redirects (301, 302, 303, 307, 308)
         if (
           response.status === 301 ||
@@ -134,7 +132,6 @@ export class ScholarshipFetcherService {
           contentLengthBytes: bodyBuffer.length,
         };
       } catch (err: any) {
-        clearTimeout(timer);
         if (err.name === 'AbortError') {
           throw new AppError(
             `Request to '${currentUrl}' timed out after ${this.timeoutMs / 1000} seconds`,
@@ -146,6 +143,9 @@ export class ScholarshipFetcherService {
           throw err;
         }
         throw new AppError(`Failed to fetch scholarship content: ${err.message}`, 502);
+      } finally {
+        // Keep the deadline active while reading the response body, too.
+        clearTimeout(timer);
       }
     }
 
