@@ -473,18 +473,18 @@ Tasks must be executed sequentially following their defined dependencies.
 ## TASK-038 — Browser isolation (P05)
 
 ### TASK-038A: Worker request and document protections
-- **Status** Implemented and verified with controlled fixtures. Chromium integration pending.
+- **Status** Implemented and verified with controlled fixtures. Real Chromium navigation checks passed under TASK-038C.
 - Reject unsafe job navigation, disallowed routed requests and DNS answer sets containing restricted addresses. Disable service workers and WebSocket connections in automation contexts.
 - Scope application and document lookup to the student, read bounded objects from the configured vault, and fail on attachment errors without using stored download URLs.
 - Verify real Playwright request behavior when Chromium can launch.
 
 ### TASK-038B: Separate Chromium from the automation controller
-- **Status** Implemented. Compose checks and controlled tests passed. Live container verification pending.
+- **Status** Completed on the local Docker host. Verified remote fixture upload, failure during preview, saved answer retention, refusal to launch locally and reconnection for the next preview.
 - Verify the locked browser runtime, controller startup, recovery from disconnects and remote fixture upload using the deployment checks.
 - Keep storage credentials, database and queue access in the controller. Provide a private Playwright connection to a separate browser container.
 
 ### TASK-038C: Enforce and verify network isolation
-- **Status** In Progress. Application and Compose changes verified offline. Docker runtime checks pending.
+- **Status** Completed on the local Docker host on 2026-12-21. The production Compose smoke test passed with public HTTPS enabled. Repeat on each deployment host.
 - Run the browser isolation job and verify supported public navigation on the target host before marking complete.
 - Restrict internet egress at connection time and verify browser isolation from internal services, private ranges and metadata while preserving supported scholarship workflows.
 
@@ -509,3 +509,8 @@ Tasks must be executed sequentially following their defined dependencies.
 - **Status** Completed for supported single-page forms. Verified with local portal fixtures only.
 - Bind explicit consent to the latest verified preview. Restore answers and files offline in a new browser context. Compare the resulting controls, file contents, destination and submit action with that preview.
 - Recheck consent, job ownership, expiration and live controls before the click. Require a fresh signature on a pre-click failure. Never replay an uncertain click.
+
+### TASK-040: Recover interrupted automation jobs
+- **Status** Completed and verified locally with disposable PostgreSQL, Redis, object storage and a controlled browser fixture.
+- Restore lost extraction and preview dispatches, allow one replacement after a worker interruption and retire stale browser sessions. Preserve healthy jobs and user pauses.
+- Clear prior approval on interrupted submissions. Require manual verification whenever a click cannot be ruled out. Never automatically requeue a submission.

@@ -9,6 +9,11 @@ export const APP_DESCRIPTION = 'Intelligent Scholarship Verification & Applicati
 export const API_VERSION = 'v1';
 export const API_PREFIX = `/api/${API_VERSION}`;
 
+// Keep the browser click window shorter than the stale-job cutoff.
+export const AUTOMATION_HEARTBEAT_MS = 30_000;
+export const AUTOMATION_STALE_MS = 4 * AUTOMATION_HEARTBEAT_MS;
+export const AUTOMATION_MAX_RUN_MS = 10 * 60 * 1000;
+
 export const SUBMISSION_APPROVAL_MS = 10 * 60 * 1000;
 
 export function isSubmissionApprovalFresh(value: Date | string | null | undefined, now = Date.now()): boolean {

@@ -119,6 +119,7 @@ services:
         condition: service_healthy
     shm_size: 1gb
     security_opt:
+      - seccomp=./infrastructure/seccomp/chromium.json
       - no-new-privileges:true
     cap_drop: [ALL]
     healthcheck:

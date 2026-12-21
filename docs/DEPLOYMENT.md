@@ -101,20 +101,20 @@ Provision the private S3 bucket before enabling previews. Block anonymous object
 
 ### Browser and controller checks
 
-Build the controller, browser and proxy targets from the same checkout. The browser target installs the Chromium headless shell selected by the workspace lockfile. The controller and Chromium each have a separate 2 GiB memory limit and two-CPU limit. Chromium uses 1 GiB private shared memory. The host must support unprivileged Chromium sandboxing under its container security policy. If the sandbox cannot start, stop the rollout and review host support. Keep the sandbox enabled.
+Build the controller, browser and proxy targets from the same checkout. The browser target installs the Chromium headless shell selected by the workspace lockfile. The controller and Chromium each have a separate 2 GiB memory limit and two-CPU limit. Chromium uses 1 GiB private shared memory. Deploy the [Chromium seccomp policy](../infrastructure/seccomp/README.md) with the Compose file. Keep the browser non-root with all capabilities dropped. The host must support unprivileged Chromium sandboxing under its container security policy. If the sandbox cannot start, stop the rollout and review host support. Keep the sandbox enabled.
 
 The controller uses HTTP discovery and a Playwright WebSocket over `browser-control`. This link has no application-level authentication or TLS. Keep it on one trusted Docker host with only these two services attached. Never publish port 3100 or route it through the public reverse proxy. Browser page WebSockets remain disabled. The controller has its own bridge for DNS and external managed services.
 
 Chromium joins only the internal `browser-control` and `browser-egress` networks. The host Docker Engine must support isolated bridge gateway mode. Never publish the proxy port. The proxy accepts HTTP on 80/8080 and HTTPS tunnels on 443/8443. It rejects restricted addresses and mixed DNS results and connects to a validated address without a second lookup. TLS terminates at the portal. Only the proxy joins `proxy-outbound`. A public service on an allowed port may still be reachable, so keep private systems off public addresses.
 
-Run the checks below before enabling production jobs. The full check uses a disposable Compose project with fixture credentials. It verifies routes, denied HTTP and CONNECT requests, an in-memory attachment and a screenshot. It does not start the API or datastores. Set `PUBLIC_SMOKE=1` for an additional HTTPS navigation to example.com without student data.
+Run the checks below before enabling production jobs. The full check uses a disposable Compose project with fixture credentials. It verifies routes, denied HTTP and CONNECT requests, an in-memory attachment and a screenshot. It starts a disposable PostgreSQL database, stops Chromium during a fixture preview and verifies that the same controller can complete a new preview after restart. The API, Redis and vault stay offline for this check. The production job handler runs directly with in-memory screenshot storage. Set `PUBLIC_SMOKE=1` for an additional HTTPS navigation to example.com without student data.
 
 ```bash
 bash infrastructure/scripts/check-browser-split.sh --config-only
-bash infrastructure/scripts/check-browser-split.sh
+PUBLIC_SMOKE=1 bash infrastructure/scripts/check-browser-split.sh
 ```
 
-If the browser fails its health check, inspect `docker compose -f docker-compose.prod.yml logs chromium`. Production startup requires a successful connection before consuming jobs. A disconnected client reconnects on the next job. Check uncertain submissions manually before retrying.
+The smoke test prints startup logs on failure and removes its disposable resources. For a deployed browser that fails its health check, inspect `docker compose -f docker-compose.prod.yml logs chromium`. Production startup requires a successful connection before consuming jobs. A disconnected client reconnects on the next job. Check uncertain submissions manually before retrying.
 
 ### Reverse Proxy & TLS
 Terminate TLS 1.2+ in front of ports `3000` (`web`) and `3001` (`api`) using Nginx, Caddy, or a managed cloud load balancer, forwarding `X-Forwarded-For` and `X-Forwarded-Proto`.
@@ -126,3 +126,9 @@ Terminate TLS 1.2+ in front of ports `3000` (`web`) and `3001` (`api`) using Ngi
 1. **Mandatory Submission Rule**: `SubmissionGuard` and `POST /api/v1/applications/:id/submit` strictly enforce `userApprovedAt != null`. Never disable this invariant in worker overrides.
 2. **SSRF Isolation**: Keep Chromium on the two internal networks. Verify the proxy and browser on the deployment host before enabling automation. Before enabling automation, check that each document has an owned vault key under `documents/<userId>/`. Stored URLs are no longer a download fallback.
 3. **CI Pipeline**: [ci.yml](file:///home/abpro/Documents/Scholaris/.github/workflows/ci.yml) runs `prisma validate`, `pnpm -r check-types`, `pnpm test` (unit, integration, E2E, and security penetration suites), and API and worker builds on every push/PR to `main`.
+
+### Interrupted automation
+
+The API checks up to 20 stale applications at startup and every 30 seconds after a scan finishes. Workers refresh active jobs every 30 seconds for up to ten minutes. After two minutes without an update, recovery can requeue a missing extraction or preview dispatch under its original ID, or replace an interrupted active job once. Queued work expires after ten minutes. Repeated deferred recoveries warrant checking PostgreSQL, Redis and worker availability.
+
+Never replay an interrupted submission. If recovery returns the application to review, obtain fresh approval. If it requires manual action, check the portal for a receipt or an existing application before considering another attempt.

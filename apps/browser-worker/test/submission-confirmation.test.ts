@@ -117,7 +117,7 @@ describe('Submission outcomes (TASK-034)', () => {
       data: { status: 'REQUIRES_MANUAL_ACTION', userApprovedAt: null },
     });
     expect(f.automationJob.update).toHaveBeenLastCalledWith({
-      where: { id: 'job' }, data: { status: 'FAILED', errorLog: expect.any(String) },
+      where: { id: 'job', status: 'ACTIVE' }, data: { status: 'FAILED', errorLog: expect.any(String) },
     });
     expect(f.saveScreenshot).toHaveBeenCalledWith(expect.any(Buffer), 'job', 'error');
   });
@@ -136,11 +136,18 @@ describe('Submission outcomes (TASK-034)', () => {
     expect(f.application.update).not.toHaveBeenCalled();
   });
 
+  it('bounds the click deadline even with most of the consent window remaining', async () => {
+    const f = fixture(receipt);
+    const started = Date.now();
+    await f.run();
+    expect(f.click).toHaveBeenCalledWith(started + 30000);
+  });
+
   it('limits the browser click wait to the remaining consent window', async () => {
     const f = fixture(receipt);
     const deadline = Date.now() + 600000;
     f.automationJob.updateMany.mockResolvedValueOnce({ count: 1 }).mockImplementation(async () => {
-      vi.advanceTimersByTime(599000);
+      vi.setSystemTime(Date.now() + 599000);
       return { count: 1 };
     });
     await f.run();
@@ -151,7 +158,7 @@ describe('Submission outcomes (TASK-034)', () => {
     const f = fixture(receipt);
     const signed = new Date();
     f.automationJob.updateMany.mockResolvedValueOnce({ count: 1 }).mockImplementation(async () => {
-      vi.advanceTimersByTime(600000);
+      vi.setSystemTime(Date.now() + 600000);
       return { count: 1 };
     });
     expect((await f.run()).success).toBe(false);

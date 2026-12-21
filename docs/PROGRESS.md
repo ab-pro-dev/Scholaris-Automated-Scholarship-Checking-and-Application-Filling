@@ -6,12 +6,29 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-039A through TASK-039D verified locally, from extraction through receipt handling on a controlled single-page form. No live scholarship application was submitted.
-- **Outstanding checks** Full Docker browser isolation and public navigation remain pending. Keep live automation disabled until deployment isolation is verified.
+- **Current work** TASK-038B and TASK-038C passed on the local Docker host, including browser restart recovery.
+- **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-038B — Controller recovery across a browser restart (2026-12-21)
+- Extended the CI browser smoke script with a disposable PostgreSQL database and the production preview handler. The host stops Chromium during navigation. The controller stays running.
+- Verified the interrupted job failed once, its session recorded an error, the application returned to review and the answer remained unchanged. An offline connection attempt failed without launching a local browser. After restart a new preview succeeded with the same controller. No submission job or approval was created.
+- The Docker smoke test and all 138 worker tests passed. The test invokes the handler directly with an intercepted fixture page and in-memory screenshot storage. Queue delivery and vault persistence are outside this check. No production logic change was needed.
+
+### TASK-038C — Docker browser isolation verified locally (2026-12-21)
+- Applied a Chromium-only seccomp profile based on Moby's default. The browser runs as a non-root user with sandboxing enabled, Docker capabilities dropped and no new privileges.
+- Excluded nested environment files after finding a database environment file in a local controller image. Removed the affected image and cache entries and verified the clean image.
+- All 48 focused worker tests passed. The full Compose check passed with PUBLIC_SMOKE=1 on Docker Engine 29.10.2. Chromium had no default IPv4 route. The proxy denied restricted HTTP and CONNECT destinations. Browser navigation to internal, loopback and metadata addresses was blocked. The remote fixture upload and screenshot succeeded.
+- Each denied navigation now uses a separate tab to avoid error-page races. An initial public request returned an empty response during intermittent DNS delays. Follow-up browser requests to example.com and example.org returned HTTP 200, and a fresh full test passed. No student data or scholarship forms were used.
+
+### TASK-040 — Recover interrupted automation jobs (2026-12-20)
+- Added bounded worker heartbeats and API recovery on startup and every 30 seconds. Reuse the existing database timestamps and attempt counts without a migration.
+- Concurrent recovery scans created a single replacement preview. The old worker lost its claim. Stale orphan sessions closed with an error, while fresh jobs and user pauses remained untouched.
+- Recovery never dispatches submissions. It clears consent and returns confirmed pre-click interruptions to review. A possible click or missing evidence requires manual verification.
+- Workspace type checks, API and worker builds, 197 API tests, 138 worker tests and both separately enabled integration tests passed. The built API recovered an orphaned application on startup and shut down cleanly. No live scholarship application was submitted.
 
 ### TASK-039D — Verify the approved form in a fresh session (2026-12-20)
 - Consent records the preview job ID shown to the student. The worker binds the private preview key to a SHA-256 digest of saved answers, document bytes, portal controls and destination. Existing previews without this digest must be regenerated. No schema migration was required.
@@ -739,4 +756,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Verify Docker browser isolation and supported public navigation before live use. The next proposed repair is recovery for interrupted queue dispatch and active jobs. Treat a potentially attempted submission as requiring manual confirmation and never retry it automatically.
+Review how paused login and verification challenges resume after the browser context closes. Verify what the student can actually continue before changing the handoff flow.

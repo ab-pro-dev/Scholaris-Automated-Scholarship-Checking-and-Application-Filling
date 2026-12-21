@@ -1,3 +1,4 @@
+import { recoverInterruptedJobs } from './modules/automation/job-recovery.js';
 import { matchExtractedDrafts } from './modules/applications/extracted-drafts.js';
 import { buildApp } from './app.js';
 import { env } from './config/env.js';
@@ -5,24 +6,23 @@ import { env } from './config/env.js';
 async function start() {
   const app = await buildApp();
 
-  let timer: NodeJS.Timeout | undefined;
   let stopping = false;
-  let active: Promise<void> | undefined;
-  const matchDrafts = async () => {
-    try {
-      const failures = await matchExtractedDrafts(app.prisma);
-      if (failures) app.log.warn({ failures }, 'Some draft matches were skipped or deferred');
-    } catch {
-      app.log.warn('Could not check extracted drafts. Will retry.');
-    } finally {
-      if (!stopping) timer = setTimeout(() => { active = matchDrafts(); }, 5000);
-    }
-  };
+  const loops: Array<{ timer?: NodeJS.Timeout; active?: Promise<void> }> = [];
+  function repeat(interval: number, task: () => Promise<void>, failure: string) {
+    const loop: (typeof loops)[number] = {};
+    loops.push(loop);
+    const run = () => {
+      loop.active = task().catch(() => app.log.warn(failure)).finally(() => {
+        if (!stopping) loop.timer = setTimeout(run, interval);
+      });
+    };
+    run();
+  }
 
   const shutdown = async (signal: string) => {
     stopping = true;
-    clearTimeout(timer);
-    await active;
+    for (const loop of loops) clearTimeout(loop.timer);
+    await Promise.all(loops.map(loop => loop.active));
     app.log.info(`Received ${signal}, closing server gracefully...`);
     await app.close();
     process.exit(0);
@@ -33,7 +33,15 @@ async function start() {
 
   try {
     const address = await app.listen({ port: env.PORT, host: env.HOST });
-    active = matchDrafts();
+    repeat(5000, async () => {
+      const failures = await matchExtractedDrafts(app.prisma);
+      if (failures) app.log.warn({ failures }, 'Some draft matches were skipped or deferred');
+    }, 'Could not check extracted drafts. Will retry.');
+    repeat(30000, async () => {
+      const counts = await recoverInterruptedJobs(app.prisma);
+      if (counts.deferred) app.log.warn(counts, 'Some automation recoveries were deferred');
+      else if (counts.released || counts.dispatched) app.log.info(counts, 'Recovered interrupted automation');
+    }, 'Could not check interrupted automation jobs. Will retry.');
     app.log.info(`Scholaris API server running at ${address}`);
   } catch (err) {
     app.log.error(err);

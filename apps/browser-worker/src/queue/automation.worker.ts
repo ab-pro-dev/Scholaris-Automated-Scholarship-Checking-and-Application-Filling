@@ -1,5 +1,5 @@
 import { Worker, Job } from 'bullmq';
-import { SUBMISSION_APPROVAL_MS } from '@scholaris/shared';
+import { AUTOMATION_HEARTBEAT_MS, AUTOMATION_MAX_RUN_MS, SUBMISSION_APPROVAL_MS } from '@scholaris/shared';
 import { PrismaClient } from '@scholaris/database';
 import {
   BROWSER_AUTOMATION_QUEUE_NAME,
@@ -83,6 +83,30 @@ export async function processBrowserAutomationJob(
     } catch {}
   }
 
+  // Only the worker that won the database claim can renew a job. A heartbeat
+  // cannot reopen a job retired by recovery, cancellation or completion.
+  const renewUntil = Date.now() + AUTOMATION_MAX_RUN_MS;
+  let renewing = false;
+  const heartbeat = type === 'VERIFY_URL' ? undefined : setInterval(async () => {
+    if (Date.now() >= renewUntil) {
+      clearInterval(heartbeat);
+      return;
+    }
+    if (renewing) return;
+    renewing = true;
+    try {
+      await prisma.automationJob.updateMany({
+        where: { id: jobId, applicationId, type, status: 'ACTIVE' },
+        data: { updatedAt: new Date() },
+      });
+    } catch {
+      console.warn('Automation heartbeat failed. Will retry while the job is active.');
+    } finally {
+      renewing = false;
+    }
+  }, AUTOMATION_HEARTBEAT_MS);
+  heartbeat?.unref();
+
   // 2. Create BrowserSession record
   let browserSessionId: string | null = null;
   try {
@@ -143,7 +167,10 @@ export async function processBrowserAutomationJob(
       if (type === 'FILL_FORM') throw new Error('Portal requires manual verification before preview.');
       if (type === 'EXTRACT_FORM') {
         await prisma.application.update({
-          where: { id: applicationId, userId, status: extractionStatus },
+          where: {
+            id: applicationId, userId, status: extractionStatus,
+            automationJobs: { some: { id: jobId, status: 'ACTIVE' } },
+          },
           data: { status: 'REQUIRES_MANUAL_ACTION' },
         });
       }
@@ -297,6 +324,9 @@ export async function processBrowserAutomationJob(
         }
         const before = await session.page.locator('body').innerText();
 
+        // Keep the request gate closed while reconnecting. Claim the click
+        // only after that wait, so a recovered worker cannot act on old state.
+        await session.context.setOffline(false);
         // A stalled worker can receive the same BullMQ job again after a click.
         const claim = await prisma.automationJob.updateMany({
           where: {
@@ -317,11 +347,11 @@ export async function processBrowserAutomationJob(
         await SubmissionGuard.assertCanExecuteAction('SUBMIT', 'final_submit', userApproved === true, userApprovedAt);
         const remaining = new Date(userApprovedAt!).getTime() + SUBMISSION_APPROVAL_MS - Date.now();
         if (remaining <= 0) throw new MandatorySubmissionApprovalError('Approval expired. Sign again.');
-        await session.context.setOffline(false);
-        await SubmissionGuard.assertCanExecuteAction('SUBMIT', 'final_submit', userApproved === true, userApprovedAt);
+        // The browser must reject a delayed command before the recovery cutoff.
+        const clickDeadline = Math.min(Date.now() + AUTOMATION_HEARTBEAT_MS, new Date(userApprovedAt!).getTime() + SUBMISSION_APPROVAL_MS);
         released = true;
         submissionAttempted = true;
-        if (!await reviewed.click(new Date(userApprovedAt!).getTime() + SUBMISSION_APPROVAL_MS)) {
+        if (!await reviewed.click(clickDeadline)) {
           submissionAttempted = false;
           throw new MandatorySubmissionApprovalError('Form changed. Preview and sign again.');
         }
@@ -506,7 +536,7 @@ export async function processBrowserAutomationJob(
 
     try {
       await prisma.automationJob.update({
-        where: { id: jobId, ...((type === 'EXTRACT_FORM' || type === 'FILL_FORM') && { status: 'ACTIVE' }) },
+        where: { id: jobId, status: 'ACTIVE' },
         data: {
           status: 'FAILED',
           errorLog: err.message,
@@ -521,6 +551,7 @@ export async function processBrowserAutomationJob(
       blockedRequestsCount: session?.blockedRequests.length ?? 0,
     };
   } finally {
+    clearInterval(heartbeat);
     // 7. Guaranteed Ephemeral Context Cleanup (0 leaks)
     await session?.cleanup();
   }

@@ -1,8 +1,7 @@
 import { S3Service } from '../documents/s3.service.js';
-import { isIP } from 'node:net';
-import { isPrivateOrReservedIp } from '../scholarships/ssrf-validator.js';
+import { applicationUrl } from './application-url.js';
 import { PrismaClient, Prisma } from '@scholaris/database';
-import { AppError, NotFoundError, ForbiddenError, isSubmissionApprovalFresh, validateSafeExternalUrl } from '@scholaris/shared';
+import { AppError, NotFoundError, ForbiddenError, isSubmissionApprovalFresh } from '@scholaris/shared';
 import {
   ApplicationReviewDTO,
   ReviewSection,
@@ -78,19 +77,6 @@ export class ApplicationService {
     return { ...application, extractionJobId: job.id };
   }
 
-  private applicationUrl(scholarship: { applicationUrl: string | null; websiteUrl: string }) {
-    const targetUrl = scholarship.applicationUrl || scholarship.websiteUrl;
-    const { parsedUrl } = validateSafeExternalUrl(targetUrl);
-    const host = parsedUrl?.hostname.replace(/^\[|\]$/g, '') ?? '';
-    if (!parsedUrl || parsedUrl.username || parsedUrl.password ||
-        !['', '80', '443', '8080', '8443'].includes(parsedUrl.port) ||
-        (isIP(host) ? isPrivateOrReservedIp(host) : !host.includes('.'))) {
-      throw new AppError('The scholarship has no safe application URL.', 400, 'INVALID_APPLICATION_URL');
-    }
-
-    return targetUrl;
-  }
-
   async fillApplication(userId: string, applicationId: string) {
     const application = await this.getApplication(userId, applicationId);
     if (!['READY_FOR_REVIEW', 'AWAITING_APPROVAL'].includes(application.status) ||
@@ -103,7 +89,7 @@ export class ApplicationService {
           (m.sourceType === 'AI_DRAFT' && m.mappedValue && !m.isEditedByUser))) {
       throw new AppError('Review all required answers and confirm any draft essays first.', 409, 'FILL_NOT_READY');
     }
-    const targetUrl = this.applicationUrl(application.scholarship);
+    const targetUrl = applicationUrl(application.scholarship);
     const job = await this.prisma.$transaction(async tx => {
       const claim = await tx.application.updateMany({
         where: {
@@ -154,7 +140,7 @@ export class ApplicationService {
       return { application: existing, job: null };
     }
 
-    const targetUrl = this.applicationUrl(scholarship);
+    const targetUrl = applicationUrl(scholarship);
     const application = existing
       ? await tx.application.update({
           where: { id: existing.id, userId, status: 'DRAFT' },
@@ -758,7 +744,7 @@ export class ApplicationService {
         application.missingInformation.some(q => !q.isResolved)) {
       throw new AppError('Your preview changed. Review and sign again.', 409, 'PREVIEW_REQUIRED');
     }
-    const targetUrl = this.applicationUrl(application.scholarship);
+    const targetUrl = applicationUrl(application.scholarship);
 
     const signedAt = application.userApprovedAt;
     const job = await this.prisma.$transaction(async tx => {

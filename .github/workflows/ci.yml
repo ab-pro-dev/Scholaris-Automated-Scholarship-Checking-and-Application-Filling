@@ -99,7 +99,7 @@ jobs:
             pgsty/silo:RELEASE.2026-11-12T00-00-00Z server /data
           curl --retry 15 --retry-connrefused --retry-delay 1 --fail http://127.0.0.1:59039/minio/health/live
 
-      - name: Verify extraction, matching and preview against a local browser fixture
+      - name: Verify browser workflow and job recovery with disposable services
         env:
           NODE_ENV: test
           DATABASE_URL: postgresql://ci:ci@localhost:5432/scholaris
@@ -109,7 +109,7 @@ jobs:
           S3_ACCESS_KEY: ci-preview
           S3_SECRET_KEY: local-test-preview
           S3_BUCKET: ci-previews
-        run: pnpm --filter @scholaris/api exec vitest run test/extraction-integration.test.ts
+        run: pnpm --filter @scholaris/api exec vitest run test/extraction-integration.test.ts test/recovery-integration.test.ts
 
       - name: Run unit, integration, security & E2E tests
         env:

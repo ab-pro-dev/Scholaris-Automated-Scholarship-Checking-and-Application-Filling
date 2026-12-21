@@ -90,3 +90,49 @@ it.each(['changed', 'suspicious', 'empty', 'http error'])('stops on %s and reque
   expect(f.db.automationJob.update.mock.calls[0][0].data.status).toBe('FAILED');
   expect(f.fill).not.toHaveBeenCalled();
 });
+
+it('renews only the claimed job while the browser is busy and stops after cleanup', async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture();
+    let finish!: () => void;
+    f.page.goto.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { finish = resolve; });
+      return { ok: () => true };
+    });
+    const result = f.run();
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(f.db.automationJob.updateMany).toHaveBeenCalledTimes(3);
+    expect(f.db.automationJob.updateMany).toHaveBeenLastCalledWith({
+      where: { id: 'job', applicationId: 'app', type: 'EXTRACT_FORM', status: 'ACTIVE' },
+      data: { updatedAt: expect.any(Date) },
+    });
+    finish();
+    expect((await result).success).toBe(true);
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(f.db.automationJob.updateMany).toHaveBeenCalledTimes(3);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it('stops renewing if a browser never finishes within the maximum run time', async () => {
+  vi.useFakeTimers();
+  try {
+    const f = fixture();
+    let release!: () => void;
+    f.page.goto.mockImplementationOnce(async () => {
+      await new Promise<void>(resolve => { release = resolve; });
+      throw new Error('Browser stopped');
+    });
+    const result = f.run();
+    await vi.advanceTimersByTimeAsync(600000);
+    const calls = f.db.automationJob.updateMany.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(180000);
+    expect(f.db.automationJob.updateMany).toHaveBeenCalledTimes(calls);
+    release();
+    expect((await result).success).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
