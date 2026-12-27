@@ -44,7 +44,7 @@ const SAFEGUARD_CELLS = [
   {
     code: 'GATE · 03',
     title: 'CAPTCHA & External Login Handoff',
-    body: 'Scholaris never stores your external portal passwords or attempts to bypass anti-bot challenges sessions pause cleanly (PAUSED_FOR_USER) for direct handoff.',
+    body: 'If a portal asks for a login or CAPTCHA, complete it on the portal. Scholaris never stores your portal password or bypasses verification.',
   },
   {
     code: 'GATE · 04',

@@ -303,7 +303,7 @@ Tasks must be executed sequentially following their defined dependencies.
   2. User receives notification with instructions to interact with session.
   3. Automation resumes only after user signals successful authentication.
   4. External account credentials are never logged or stored by Scholaris.
-- **Status**: Completed
+- **Status** In progress. TASK-041 supports manual completion and public retry. The [offline portal pilot](INTERACTIVE_HANDOFF.md) verified confirmed metadata reads, draft handoff, independent shutdown, abandoned assignment recovery and [dashboard launch of the loopback WSS viewer](VIEWER_TRANSPORT.md). Production transport and isolation, reviewed portal policies and deployment checks remain pending.
 
 ---
 
@@ -436,14 +436,14 @@ Tasks must be executed sequentially following their defined dependencies.
 
 ### TASK-034: Reliable submission confirmation
 - **Depends on** TASK-028
-- **Status** In Progress — implemented, awaiting Chromium verification
+- **Status** Completed locally. Chromium lifecycle, receipt, validation, ambiguity and duplicate-click checks passed with fixtures.
 - **Acceptance criteria**
   1. Require a new explicit portal receipt and save its reference, screenshot and submission time while preserving consent notes.
   2. Route validation failures, timeouts and ambiguous post-click outcomes to manual review without reporting success or repeating the same job's click.
   3. Verify success, failure and ambiguity with controlled fixtures only. Run the local Chromium lifecycle test before marking complete.
 
 ### TASK-035: Expire submission approval (P02)
-- **Status** In Progress — API and worker checks passed, browser verification pending
+- **Status** Completed locally. Chromium verified expiry, draft retention and fresh consent against the built web client. API and worker checks passed.
 - **Acceptance criteria**
   1. Require affirmative consent, a signed name and explicit final confirmation.
   2. Reject missing, future, malformed and expired approvals. Use a ten-minute window from the server's signature time.
@@ -451,7 +451,7 @@ Tasks must be executed sequentially following their defined dependencies.
   4. Show expiry and allow fresh consent on the review page. Verify this transition in a browser.
 
 ### TASK-036: Separate production startup from database migrations (P03)
-- **Status** Startup fix verified locally. Container and PostgreSQL verification pending.
+- **Status** Completed locally. Both [API images](DEPLOYMENT.md#test-the-api-images-locally) started without schema changes. Repeat migration and schema checks passed on disposable PostgreSQL. Hosted CI has not run.
 - **Acceptance criteria**
   1. Both production API commands start the server without changing the database schema.
   2. Provide an offline-generated baseline and document deployment, existing database checks, approval and recovery.
@@ -463,7 +463,7 @@ Tasks must be executed sequentially following their defined dependencies.
 ## Phase 14: Scholarship verification and eligibility accuracy
 
 ### TASK-037: Require current page evidence for scholarship verification (P04)
-- **Status** Completed for the verification logic and API checks. Visual review of the landing page wording remains pending.
+- **Status** Completed locally. API checks passed. Reviewed readable and unreadable results in Chrome at 390px and 1280px.
 - **Acceptance criteria**
   1. Public and authenticated checks cannot verify a listing from a domain or saved summary alone.
   2. Failed or insufficient inspections return UNCERTAIN unless fraud evidence warrants SUSPICIOUS. URL safety rejections remain blocked.
@@ -514,3 +514,117 @@ Tasks must be executed sequentially following their defined dependencies.
 - **Status** Completed and verified locally with disposable PostgreSQL, Redis, object storage and a controlled browser fixture.
 - Restore lost extraction and preview dispatches, allow one replacement after a worker interruption and retire stale browser sessions. Preserve healthy jobs and user pauses.
 - Clear prior approval on interrupted submissions. Require manual verification whenever a click cannot be ruled out. Never automatically requeue a submission.
+
+### TASK-041: Recover safely from portal verification challenges
+- **Status** Completed for manual completion and fresh public form checks. Continuing inside an authenticated remote browser remains outside this implementation.
+- Link students to the application review page and a validated portal destination. Explain the limits of the closed browser.
+- Require explicit confirmation and ownership of the latest paused extraction. Retire it once and reserve a new extraction with a distinct job ID. Never replay a preview or submission.
+- Verified with concurrent PostgreSQL and Redis requests, endpoint and worker tests, and keyboard checks at mobile and desktop sizes.
+
+### TASK-042: Design interactive portal handoff
+- **Status** Design completed. [Proposal](INTERACTIVE_HANDOFF.md) awaiting review. Runtime access remains disabled.
+- Defined browser ownership, authorization, credential handling, expiration, cancellation, extraction limits and verification gates. Reviewed against the existing worker, pause endpoint and recovery scanner.
+
+### TASK-042A: Test the proposed handoff lifecycle locally
+- **Status** Completed for the test-only model. All 41 lifecycle cases and a strict TypeScript check passed.
+- Use in-memory TypeScript adapters and a fake clock to test ownership, single-use access, confirmation, cancellation, expiry and concurrent operations. Keep the test disconnected from public portals and production infrastructure.
+
+### TASK-042B: Verify same-browser continuity on a synthetic portal
+- **Status** Completed locally. Five Chromium scenarios passed against an intercepted portal. Live access remains disabled.
+- Use a local Playwright fixture and synthetic session markers. Verify the same context reaches a protected form, a fresh context cannot, and a confirmed metadata read ends the session without application writes. No real credentials, public sites, streaming or production routes.
+
+### TASK-042C: Verify handoff privacy and application write restrictions
+- **Status** Completed for the offline fixture. Nine additional Chromium cases passed. Production privacy and sandbox teardown remain unverified.
+- Add local negative tests for synthetic secret markers, prohibited captures and attempted application writes, including autosave and redirects. Keep all portal traffic intercepted.
+
+### TASK-042D: Verify handoff sandbox destruction and reuse
+- **Status** Completed locally with Docker Engine 29.10.2. Graceful shutdown and forced termination both passed the clean replacement check.
+- Run a disposable local Docker browser with synthetic session markers. Verify shutdown, forced termination and a clean replacement before allowing slot reuse. Keep the live viewer disabled.
+
+### TASK-042E: Review live viewer transport and access controls
+- **Status** [Design review completed](VIEWER_TRANSPORT.md). Runtime implementation remains disabled. Fresh authentication and server-side revocation are prerequisites.
+- Specify the viewer connection, grant redemption, revocation, origin checks and privacy tests before implementing any live transport. Keep real portal access disabled.
+
+### TASK-042F: Simulate the viewer protocol locally
+- **Status** Completed for the disconnected model. All 43 protocol tests and 41 lifecycle tests passed.
+- Use fake channels, synthetic owners and a fake clock. Test socket-bound grant redemption, expiry, freeze, revocation, stale events and the silent partition limit. No listeners, real tokens, credentials or production changes.
+
+### TASK-042G: Design server-side login sessions and revocation
+- **Status** [Design completed](LOGIN_SESSIONS.md). No session migration, authentication or viewer changes have been applied.
+- Define how Scholaris tracks original sign-in time, refresh, logout and account disablement across devices. Cover viewer revocation, existing sessions and rollout. Design only.
+
+### TASK-042H: Simulate login sessions and revocation
+- **Status** [Completed locally](LOGIN_SESSIONS.md). Verified with 27 session tests and 44 viewer protocol tests.
+- Use a fake clock and synthetic identities to test independent browser logins, freshness, refresh races, single and global logout, account disablement and viewer revocation. No listeners, real tokens, database migrations or runtime changes.
+
+### TASK-042I: Plan the login session schema and migration
+- **Status** [Design completed](LOGIN_SESSION_MIGRATION.md). No migration generated or applied.
+- Document additive Prisma records, constraints, retention, rollout, rollback and disposable PostgreSQL verification. Keep the schema, existing data and runtime unchanged.
+
+### TASK-042J: Draft and rehearse the additive session migration
+- **Status** [Completed locally](LOGIN_SESSION_MIGRATION.md). Fresh and seeded PostgreSQL 16 rehearsals passed.
+- Update the Prisma schema, prepare a new migration and verify fresh installation, seeded upgrade, constraints and rollback on disposable PostgreSQL 16 only. No shared database writes, API changes or authentication cutover.
+
+### TASK-042K: Verify concurrent session transactions
+- **Status** [Completed locally](LOGIN_SESSION_MIGRATION.md). All 12 transaction races passed on disposable PostgreSQL 16.16.
+- Use independent PostgreSQL clients and synthetic records to race refresh, logout and epoch changes, including expiry during a lock wait. Test-only work on disposable databases. No shared writes or runtime changes.
+
+### TASK-042L: Verify session retention and cleanup
+- **Status** [Completed locally](LOGIN_SESSION_MIGRATION.md). Tested 506 sessions and 1,012 credentials on disposable PostgreSQL 16.16.
+- Exercise bounded cleanup on disposable PostgreSQL. Check expiry boundaries, locked rows, retry after interruption, cascading deletion and retention of unexpired revoked logins. No scheduled jobs or shared database writes.
+
+### TASK-042M: Verify authentication response compatibility
+- **Status** [Completed locally](LOGIN_SESSION_MIGRATION.md). Fastify compatibility passed on fresh and upgraded PostgreSQL 16.16 databases.
+- Exercise existing Fastify authentication responses against the migrated disposable database with synthetic users. Verify JSON serialization and ensure internal session fields and refresh verifiers stay out of public account data. No authentication cutover or shared database writes.
+
+### TASK-042N: Run the session migration rehearsal in CI
+- **Status** [Completed locally](../.github/workflows/ci.yml). Hosted execution remains unverified.
+- Add the existing disposable runner to the CI workflow after Prisma generation. Verify workflow syntax, isolation and failure propagation locally. No shared database writes or authentication changes.
+
+### TASK-042O: Plan the authentication cutover
+- **Status** [Design completed](AUTH_CUTOVER.md). No runtime or deployment changes.
+- Map API and web credential handling, compatibility gates and recovery steps to the current implementation. Identify decisions needed before enabling session enforcement. Documentation only.
+
+### TASK-042P: Prevent automatic replay of web mutations
+- **Status** [Completed locally](../apps/web/test/auth-retry.test.ts). All 15 web retry tests passed.
+- Restrict automatic 401 retries in authenticatedFetch to safe reads. Test that approval, submission and other writes are sent at most once and that 403 and 503 responses do not trigger refresh. Keep the current token transport.
+
+### TASK-042Q: Guard against stale web authentication responses
+- **Status** [Completed locally](../apps/web/test/auth-retry.test.ts). Verified with 36 web tests and a two-tab browser check.
+- Test delayed refresh and profile replies across local sign-out and account changes. Prevent obsolete replies from restoring old credentials, clearing newer sessions or retrying reads as another account. Preserve the existing token transport.
+
+### TASK-042R: Coordinate simultaneous refresh requests within one tab
+- **Status** [Completed locally](../apps/web/test/auth-retry.test.ts). Verified with 43 web tests and Chrome dashboard checks.
+- Share one in-flight refresh among concurrent requests for the same login. Verify logout, account switching, failure recovery and one-attempt writes. Keep cross-tab locking and credential migration separate.
+
+### TASK-042S: Distinguish refresh outages from invalid credentials
+- **Status** [Completed locally](AUTH_CUTOVER.md). API, web and browser recovery checks passed.
+- Preserve the current login on temporary refresh failures. Verify that concurrent callers receive a retryable error, invalid credentials still end the session, and writes are never replayed. Keep cross-tab coordination separate.
+
+### TASK-042T: Plan cross-tab authentication coordination
+- **Status** [Design completed](CROSS_TAB_AUTH.md). Local Chrome baseline and browser capability checks passed.
+- Define how tabs coordinate refresh, sign-in and logout, recover from closed tabs and handle unsupported browsers. Cover both the current transport and the proposed HttpOnly cookie transition. Design only.
+
+### TASK-042U: Simulate cross-tab authentication coordination
+- **Status** [Completed locally](CROSS_TAB_AUTH.md). All 36 two-tab scenarios and 50 existing web tests passed.
+- Model two tabs with synthetic state and deterministic lock ordering. Test concurrent refresh, logout, account replacement, interrupted operations and unsupported coordination. Test-only work with no browser, transport or server changes.
+
+### TASK-042V: Rehearse coordination in two real browser tabs
+- **Status** [Completed locally](CROSS_TAB_AUTH.md). All 11 isolated Chromium cases passed three consecutive runs.
+- Use an isolated browser fixture with synthetic credentials and intercepted requests to verify Web Locks, sibling signals, lock-holder closure and stale replies. No production listeners, credential migration or server changes.
+
+### TASK-042W: Coordinate web logout and account changes across tabs
+- **Status** [Completed locally](CROSS_TAB_AUTH.md). Verified in two Chrome tabs with and without BroadcastChannel.
+- Add non-secret login revisions and sibling notifications to the existing web client. Invalidate stale identity and requests on logout or account replacement. Verify with two tabs. Keep refresh locking, cookies and server changes separate.
+
+### TASK-042X: Coordinate reusable JWT refresh across web tabs
+- **Status** [Completed locally](CROSS_TAB_AUTH.md). Verified with 98 web tests and five two-tab Chrome scenarios.
+- Use Web Locks when available and recheck login and refresh revisions before renewing. Test simultaneous 401s, timeout, holder closure and unsupported browsers. Preserve single-attempt writes and the current JWT transport.
+
+### TASK-042Y: Automate built-client cross-tab regression checks
+- **Status** [Completed locally](CROSS_TAB_AUTH.md). All five built-client scenarios passed twice.
+- Add repeatable Playwright checks against the built web app with intercepted authentication calls. Cover simultaneous refresh, holder closure, outages, lock timeout and the unlocked fallback. Use synthetic accounts only.
+
+### TASK-042Z: Run built-client authentication checks in CI
+- **Status** [Completed locally](../.github/workflows/ci.yml). Web build, five browser checks and failure propagation verified. Hosted execution remains unverified.
+- Build the web application and run the five Playwright scenarios in the existing verification job. Verify workflow syntax, ordering and failure propagation. No deployment changes.

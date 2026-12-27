@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import type { Browser, Page } from 'playwright';
+import type { ReadSupervisor } from '../../api/src/modules/automation/handoff-reservations.js';
+import type { buildApp } from '../../api/src/app.js';
+import { handoffRoutes } from '../../api/src/modules/automation/handoff.routes.js';
+import { HandoffReservations } from '../../api/src/modules/automation/handoff-reservations.js';
+import { PilotSupervisor } from '../src/browser/supervised-browser.js';
+import { HandoffRelay } from '../src/security/handoff-relay.js';
+import { fixturePortal, formUrl, portal } from './handoff-portal.js';
+
+import type { Gateway } from './viewer-gateway.js';
+import { connectViewer } from './viewer-client.js';
+
+// The viewer can reach only the loopback gateway. The synthetic portal stays offline.
+export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root: string, gateway: Gateway) {
+  const viewerOrigin = gateway.origin;
+  app.decorate('pilotViewer', viewerOrigin);
+  assert.equal(process.env.NODE_ENV, 'test');
+  const db = app.prisma;
+  const reservations = new HandoffReservations(db, new Map([[formUrl, 'fixture-v1']]), viewerOrigin);
+  const supervisor = new PilotSupervisor(root);
+  assert.notEqual(await reservations.recoverAbandoned(id => supervisor.destroyed(id)), 'quarantined');
+  let active: ReadSupervisor | undefined;
+  await app.register(handoffRoutes(reservations, {
+    read: (id, policy) => active!.read(id, policy),
+    destroy: id => active!.destroy(id),
+  }));
+  return async (browser: Browser, access: string, dashboard?: Page, action: 'end' | 'decline' | 'read' = 'read') => {
+    const decline = action === 'decline';
+    const { sub } = app.jwt.verify<{ sub: string }>(access);
+    const application = await db.application.create({ data: {
+      user: { connect: { id: sub } }, status: 'REQUIRES_MANUAL_ACTION',
+      scholarship: { create: { title: 'Fixture', providerName: 'Test', websiteUrl: formUrl, verificationStatus: 'VERIFIED' } },
+    } });
+    const job = await db.automationJob.create({ data: {
+      applicationId: application.id, type: 'EXTRACT_FORM', status: 'ACTIVE',
+    } });
+    const pause = await db.browserSession.create({ data: {
+      applicationId: application.id, jobId: job.id, workerId: 'fixture', sessionStatus: 'PAUSED_FOR_USER',
+    } });
+    // Keep independent API assertions out of the real browser's rate-limit bucket.
+    const call = (method: 'GET' | 'POST' | 'DELETE', path: string, payload?: object) =>
+      app.inject({ method, remoteAddress: '192.0.2.1', url: '/api/v1/' + path,
+        headers: { authorization: 'Bearer ' + access }, payload });
+    const reserve = (requestId = randomUUID()) => call('POST', 'applications/' + application.id + '/handoffs',
+      { requestId, pauseId: pause.id, consent: true });
+    assert.throws(() => reservations.openConnection(portal));
+    let viewer: Page | undefined;
+    const start = async (assignment: string, disconnect: () => void) => {
+      const { expiresAt } = await db.handoffReservation.findUniqueOrThrow({ where: { assignment } });
+      const watch = await supervisor.start(assignment, expiresAt);
+      const pool = watch.pool;
+      const fixture = fixturePortal(pool, true);
+      try {
+        const { page } = await fixture.open();
+        await page.goto(formUrl);
+        const relay = new HandoffRelay(page, assignment, {
+          authorize: (id, op) => op === 'heartbeat'
+            ? watch.renew(() => reservations.authorize(id, op)) : reservations.authorize(id, op),
+          async end(id, reason) {
+            disconnect();
+            await reservations.end(id, reason);
+            await watch.destroy(id).catch(() => {});
+            if (await supervisor.destroyed(id)) await reservations.destroyed(id);
+          },
+        }, async () => {
+          if (new URL(page.url()).origin !== portal) return 'deny';
+          if (await page.locator('form#application').count()) return 'form';
+          return await page.locator('input[name=password],input[name=code],a[href="/application"]').count() === 1
+            ? 'challenge' : 'deny';
+        }, async () => { /* The gateway sends frozen or closes the socket to blank the viewer. */ });
+        return { assignment, watch, pool, fixture, page, relay };
+      } catch (error) {
+        await watch.destroy(assignment);
+        throw error;
+      }
+    };
+    let session: Awaited<ReturnType<typeof start>> | undefined;
+    gateway.open = origin => {
+      const connection = reservations.openConnection(origin);
+      return {
+        ...connection,
+        async attach(token, disconnect) {
+          const { assignment } = await connection.attach(token);
+          try {
+            session = await start(assignment, disconnect);
+            return session.relay;
+          } catch (error) {
+            await reservations.end(assignment, 'DISCONNECTED');
+            if (await supervisor.destroyed(assignment)) await reservations.destroyed(assignment);
+            throw error;
+          }
+        },
+      };
+    };
+    try {
+      let id: string;
+      let grant: string | undefined;
+      const notice = dashboard ? await db.notification.create({ data: { userId: sub, type: 'ACTION_REQUIRED',
+        title: 'Fixture', message: 'Fixture', linkUrl: '/automation/sessions/' + pause.id } }) : undefined;
+      if (dashboard) {
+        await dashboard.goto(new URL('/applications/' + application.id + '/review', dashboard.url()).href);
+        const open = dashboard.getByRole('button', { name: 'Open private viewer' });
+        await open.waitFor();
+        if (process.env.CHECK_SCREENSHOTS) await dashboard.screenshot({ path: process.env.CHECK_SCREENSHOTS + '/launch.png' });
+        const popup = dashboard.waitForEvent('popup');
+        // Reject forged events even when one or two handshake attributes match.
+        await dashboard.evaluate(() => {
+          const controller = new AbortController();
+          window.addEventListener('message', event => {
+            if (event.data?.type !== 'pending') return;
+            controller.abort();
+            const data = { ...event.data, connectionId: crypto.randomUUID() };
+            const init = { source: event.source, origin: event.origin, data };
+            window.dispatchEvent(new MessageEvent('message', { ...init, source: window }));
+            window.dispatchEvent(new MessageEvent('message', { ...init, origin: 'https://other.invalid' }));
+            window.dispatchEvent(new MessageEvent('message', { ...init, data: { ...data, nonce: crypto.randomUUID() } }));
+          }, { capture: true, signal: controller.signal });
+        });
+        const reservation = dashboard.waitForResponse(r => r.url().endsWith('/handoffs') && r.request().method() === 'POST');
+        await open.press('Enter');
+        viewer = await popup;
+        id = (await (await reservation).json()).data.id;
+        await viewer.locator('img[data-frame="0"]').waitFor();
+        assert.equal(await viewer.evaluate(() => window.opener), null);
+        assert.deepEqual(await viewer.context().cookies(viewerOrigin), []);
+        assert.equal(viewer.url(), viewerOrigin + '/');
+        if (action === 'end') {
+          await viewer.keyboard.press('Escape');
+          await viewer.keyboard.press('Enter');
+          const row = () => db.handoffReservation.findUniqueOrThrow({ where: { id } });
+          for (let i = 0; i < 100 && !(await row()).releasedAt; i++) await dashboard.waitForTimeout(100);
+          assert.ok((await row()).releasedAt);
+          assert.equal((await row()).state, 'ENDED');
+          assert.equal(await db.applicationField.count({ where: { applicationId: application.id } }), 0);
+          return;
+        }
+        if (process.env.CHECK_SCREENSHOTS) {
+          await viewer.setViewportSize({ width: decline ? 390 : 1080, height: 800 });
+          await viewer.screenshot({ path: process.env.CHECK_SCREENSHOTS + '/viewer-' + decline + '.png' });
+        }
+      } else {
+        const key = randomUUID();
+        const [a, b] = await Promise.all([reserve(key), reserve(key)]);
+        assert.equal(a.statusCode, 201);
+        id = a.json().data.id;
+        assert.equal(b.json().data.id, id);
+        const { version } = a.json().data;
+        viewer = await browser.newPage({ serviceWorkers: 'block' });
+        const connectionId = await connectViewer(viewer, gateway);
+        const issuePath = 'handoffs/' + id + '/grant';
+        assert.equal((await call('POST', issuePath, { version })).statusCode, 400);
+        const issue = await call('POST', issuePath, { version, connectionId });
+        assert.equal(issue.headers['cache-control'], 'no-store');
+        grant = issue.json().data.grant;
+      }
+      const path = 'handoffs/' + id;
+      const status = async () => (await call('GET', path)).json().data;
+      assert.equal((await reserve()).statusCode, 409);
+      assert.equal((await call('POST', 'automation/sessions/' + pause.id + '/resume', { userConfirmed: true })).statusCode, 400);
+      assert.equal((await call('POST', 'automation/sessions/' + pause.id + '/abort')).statusCode, 400);
+      let sequence = 0;
+      const target = viewer;
+      const send = async (event?: { type: string; key: string }, last = false) => {
+        if (dashboard) {
+          if (!event) return true;
+          await target.keyboard.press(event.key);
+          if (last) {
+            await dashboard.getByRole('heading', { name: 'Read the application form?' }).waitFor()
+              .catch(async error => { console.error('Expected frozen, found', (await status())?.state); throw error; });
+            return false;
+          }
+          await target.locator('img[data-frame="' + ++sequence + '"]').waitFor();
+          return true;
+        }
+        return target.evaluate(message => {
+          const bridge = window as Window & { exchange?: (data: unknown) => Promise<boolean> };
+          if (!bridge.exchange) throw new Error('Viewer unavailable');
+          return bridge.exchange(message);
+        }, event ? { type: 'input', revision: 1, event: { ...event, sequence: ++sequence } }
+          : { type: 'attach', grant });
+      };
+      assert.ok(await send());
+      assert.ok(session);
+      const { page, relay, pool, fixture, watch } = session;
+      for (const text of [fixture.markers.password, fixture.markers.code]) {
+        await send({ type: 'key', key: 'Tab' });
+        for (const key of text) await send({ type: 'key', key });
+        await send({ type: 'key', key: 'Enter' });
+      }
+      await send({ type: 'key', key: 'Tab' });
+      assert.equal(await send({ type: 'key', key: 'Enter' }, true), false);
+      const frozen = await status();
+      assert.equal(frozen.state, 'FROZEN');
+      if (!viewer.isClosed()) assert.equal(await viewer.locator('img').getAttribute('src'), null);
+      await assert.rejects(relay.exchange({ type: 'key', key: 'Enter', sequence: ++sequence }));
+      assert.deepEqual(fixture.writes, []);
+      assert.deepEqual(fixture.authenticated, ['login', 'verify']);
+      const fields = () => db.applicationField.findMany({ where: { applicationId: application.id } });
+      const sandbox = await pool.getBrowser();
+      let reads = 0;
+      active = {
+        async read(id, policy) {
+          assert.equal(policy, 'fixture-v1');
+          reads++;
+          return relay.readOnce(id, formUrl);
+        },
+        async destroy(id) {
+          assert.equal((await fields()).length, 0);
+          try {
+            await relay.closeAfterRead(id);
+          } finally {
+            try {
+              await watch.destroy(id);
+            } catch (error) {
+              // Cancellation may revoke an in-flight heartbeat before the stop request arrives.
+              // A forced exit is sufficient only for a cancelled assignment, never a read.
+              const row = await db.handoffReservation.findUnique({ where: { assignment: id } });
+              if (id !== session?.assignment || row?.reason !== 'CANCELLED' ||
+                  !await supervisor.destroyed(id)) throw error;
+            }
+          }
+          assert.ok(page.isClosed() && !sandbox.isConnected());
+        },
+      };
+      const confirm = (consent: boolean, version = frozen.version) =>
+        call('POST', path + '/confirm', { consent, version });
+      assert.equal((await confirm(false)).statusCode, 400);
+      assert.equal((await confirm(true, frozen.version - 1)).statusCode, 403);
+      assert.equal(reads, 0);
+      if (dashboard) {
+        assert.ok(notice);
+        const button = dashboard.getByRole('button', { name: decline ? 'Close without reading' : 'Read form fields once' });
+        await button.waitFor();
+        if (decline) {
+          const closed = dashboard.waitForResponse(r => r.url().endsWith(path) && r.request().method() === 'DELETE');
+          await button.press('Enter');
+          assert.equal((await closed).status(), 200);
+          assert.equal((await status()).reason, 'CANCELLED');
+          assert.equal(reads, 0);
+          assert.ok(!sandbox.isConnected());
+          assert.equal((await fields()).length, 0);
+          assert.deepEqual(fixture.writes, []);
+          return;
+        }
+        if (process.env.CHECK_SCREENSHOTS) {
+          await dashboard.screenshot({ path: process.env.CHECK_SCREENSHOTS + '/confirm.png' });
+        }
+        const response = dashboard.waitForResponse(r => r.url().endsWith(path + '/confirm') && r.request().method() === 'POST');
+        await button.press('Enter');
+        assert.equal((await response).status(), 200);
+        await dashboard.getByText(/Matching the form to your saved profile/).waitFor();
+        assert.equal((await status()).state, 'COMPLETE');
+        assert.equal(reads, 1);
+        assert.equal((await confirm(true)).statusCode, 403);
+        assert.equal((await fields()).length, 1);
+        const [field] = await fields();
+        assert.equal(field.fieldKey, 'student_name');
+        assert.equal(field.options, null);
+        assert.equal(field.label, 'Name');
+        assert.equal((await db.notification.findUniqueOrThrow({ where: { id: notice.id } })).isRead, true);
+        assert.equal((await db.automationJob.findUniqueOrThrow({ where: { id: job.id } })).status, 'COMPLETED');
+        assert.equal((await db.application.findUniqueOrThrow({ where: { id: application.id } })).userApprovedAt, null);
+      } else {
+        await page.reload();
+        assert.equal((await confirm(true)).statusCode, 403);
+        assert.equal((await status()).state, 'ENDED');
+        assert.equal((await fields()).length, 0);
+      }
+      assert.deepEqual(fixture.writes, []);
+      assert.ok(!sandbox.isConnected());
+      assert.equal(await db.automationJob.count({ where: { applicationId: application.id } }), 1);
+    } finally {
+      active = undefined;
+      gateway.open = undefined;
+      await viewer?.close();
+      if (session) {
+        const { assignment, watch, pool } = session;
+        if (!await supervisor.destroyed(assignment)) await watch.destroy(assignment);
+        await pool.close();
+      }
+    }
+  };
+}

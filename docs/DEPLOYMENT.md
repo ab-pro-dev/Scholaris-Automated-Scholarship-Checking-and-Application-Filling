@@ -31,7 +31,7 @@ openssl rand -base64 48
 | `DATABASE_URL` | Yes | PostgreSQL connection URI with SSL enabled in managed environments (e.g., `?sslmode=require`). |
 | `REDIS_URL` | Yes | Authenticated Redis URI (`redis://:PASSWORD@redis:6379`) for BullMQ queues. |
 | `JWT_SECRET` | Yes | Minimum 32-character random secret for 15-minute access tokens. |
-| `JWT_REFRESH_SECRET` | Yes | Separate 32+ character secret for refresh token rotation. |
+| `JWT_REFRESH_SECRET` | Yes | Separate 32+ character secret for current refresh JWTs. Server-side rotation is [planned](AUTH_CUTOVER.md). |
 | `CORS_ORIGIN` | Yes | Exact public origin of `apps/web` (e.g., `https://scholaris.yourdomain.com`). Do **not** use `*`. |
 | `NEXT_PUBLIC_API_URL` | Yes | Public API URL baked into the `apps/web` build and runtime environment. |
 | `S3_ENDPOINT` | Yes | Private MinIO or AWS S3/R2 endpoint (`http://minio:9000` or `https://s3.us-east-1.amazonaws.com`). |
@@ -50,6 +50,16 @@ openssl rand -base64 48
 Both API images start the server without changing the schema. Run migrations once per release from a trusted release runner that can reach PostgreSQL. Use the release checkout with locked dependencies installed. Supply `DATABASE_URL` through the secret manager, confirm the target database and schema, and use a separate migration role. Give the running API and worker only the data permissions they need.
 
 Before a release affecting existing data, obtain explicit approval, review the SQL, verify a restorable backup, and rehearse on a restored copy. Pause incompatible writers during the change. Never use schema push, reset, or automatic data-loss acceptance as a deployment fallback.
+
+### Test the API images locally
+
+With Docker and Node available, run the following from the repository root. The check uses a private network, disposable PostgreSQL and Redis, and the committed SQL migrations. It starts each image without overriding its command, checks database connectivity and compares schema dumps after shutdown. No workspace database URL is used.
+
+```sh
+docker build -f Dockerfile -t scholaris-startup:root .
+docker build -f apps/api/Dockerfile -t scholaris-startup:api .
+bash infrastructure/scripts/check-api-startup.sh scholaris-startup:root scholaris-startup:api
+```
 
 ### Choose the database's starting state
 
@@ -113,6 +123,8 @@ Run the checks below before enabling production jobs. The full check uses a disp
 bash infrastructure/scripts/check-browser-split.sh --config-only
 PUBLIC_SMOKE=1 bash infrastructure/scripts/check-browser-split.sh
 ```
+
+The final handoff check uses a [test-only override](../infrastructure/scripts/handoff-sandbox.compose.yml) with a read-only root, temporary profile storage and automatic restarts disabled. It destroys only the disposable project's browser containers. Expect clean replacement messages for both graceful and forced shutdown. A missing message or nonzero exit blocks the check. The live viewer remains disabled. Repeat on each target host before relying on its isolation.
 
 The smoke test prints startup logs on failure and removes its disposable resources. For a deployed browser that fails its health check, inspect `docker compose -f docker-compose.prod.yml logs chromium`. Production startup requires a successful connection before consuming jobs. A disconnected client reconnects on the next job. Check uncertain submissions manually before retrying.
 

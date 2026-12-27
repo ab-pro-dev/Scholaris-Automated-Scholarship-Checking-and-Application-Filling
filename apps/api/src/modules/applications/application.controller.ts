@@ -116,10 +116,19 @@ export class ApplicationController {
     const service = this.getAppService(request);
 
     const review = await service.getApplicationReview(userId, id);
+    const handoff = review.pausedSessionId && request.user.sid &&
+      request.server.hasRoute({ method: 'POST', url: '/api/v1/handoffs/:id/confirm' })
+      ? await request.server.prisma.handoffReservation.findFirst({
+          where: { applicationId: id, userId, sessionId: request.user.sid, pauseId: review.pausedSessionId,
+            state: 'FROZEN', releasedAt: null, expiresAt: { gt: new Date() } },
+          select: { id: true, version: true, origin: true },
+        }) : null;
+    const pilotViewer = process.env.NODE_ENV === 'test' && review.pausedSessionId && request.user.sid &&
+      request.server.hasDecorator('pilotViewer') ? request.server.getDecorator<string>('pilotViewer') : undefined;
     reply.header('Cache-Control', 'private, no-store');
     return reply.status(200).send({
       success: true,
-      data: review,
+      data: handoff ? { ...review, handoff } : { ...review, pilotViewer },
     });
   };
 

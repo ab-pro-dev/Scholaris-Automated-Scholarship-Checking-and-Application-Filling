@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { isSubmissionApprovalFresh, SUBMISSION_APPROVAL_MS } from '@scholaris/shared';
 import Link from 'next/link';
+import { PortalViewer } from '@/components/portal-viewer';
 import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
@@ -16,11 +17,14 @@ import {
 import {
   ApplicationReviewData,
   approveApplicationSubmission,
+  confirmFormRead,
+  declineFormRead,
   draftApplicationEssay,
   getApplicationReview,
   getApplicationSubmissionStatus,
   matchApplicationFields,
   requestFormPreview,
+  retryFormCheck,
   resolveMissingInfoItem,
   SubmissionStatusData,
   submitApprovedApplication,
@@ -68,7 +72,7 @@ export default function ApplicationReviewPage() {
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentSignature, setConsentSignature] = useState('');
 
-  const loadReview = useCallback(async () => {
+  const loadReview = useCallback(async ({ preserveDrafts = false } = {}) => {
     if (!applicationId) return;
     setLoading(true);
     try {
@@ -80,13 +84,13 @@ export default function ApplicationReviewPage() {
       for (const f of allFields) {
         nextFieldDrafts[f.fieldId] = f.mappedValue || '';
       }
-      setFieldDrafts(nextFieldDrafts);
+      if (!preserveDrafts) setFieldDrafts(nextFieldDrafts);
 
       const nextMissingDrafts: Record<string, string> = {};
       for (const m of data.unresolvedMissingItems || []) {
         nextMissingDrafts[m.id] = m.userResponse || '';
       }
-      setMissingDrafts(nextMissingDrafts);
+      if (!preserveDrafts) setMissingDrafts(nextMissingDrafts);
 
       try {
         const sub = await getApplicationSubmissionStatus(applicationId);
@@ -143,14 +147,34 @@ export default function ApplicationReviewPage() {
   const approvedAt = review?.userApprovedAt;
   const [expiredSignature, setExpiredSignature] = useState<string>();
   useEffect(() => {
-    if (review?.status !== 'AWAITING_APPROVAL' || !approvedAt) return;
+    if (review?.status !== 'AWAITING_APPROVAL' || !approvedAt ||
+        review.applicationId !== applicationId || busyAction || expiredSignature === approvedAt) return;
     const delay = Date.parse(approvedAt) + SUBMISSION_APPROVAL_MS - Date.now();
-    if (!isSubmissionApprovalFresh(approvedAt)) return;
+    if (!Number.isFinite(delay) || delay > SUBMISSION_APPROVAL_MS ||
+        (delay <= 0 && review.summary.canAuthorizeSubmission)) return;
     const timer = window.setTimeout(() => {
       setExpiredSignature(approvedAt);
+      // The server disables signing while approval is fresh. Recheck the
+      // preview and eligibility instead of enabling consent from a timer.
+      void loadReview({ preserveDrafts: true });
     }, delay + 1);
     return () => window.clearTimeout(timer);
-  }, [approvedAt, review?.status]);
+  }, [applicationId, approvedAt, busyAction, expiredSignature, loadReview, review]);
+
+  const handleRetryCheck = async () => {
+    if (!review?.pausedSessionId || busyAction) return;
+    setBusyAction('retry');
+    setErrorMessage('');
+    try {
+      const result = await retryFormCheck(review.pausedSessionId);
+      await loadReview();
+      if (!result.dispatched) setStatusMessage(result.message);
+    } catch (error) {
+      setErrorMessage(error instanceof Error ? error.message : 'Could not restart the form check.');
+    } finally {
+      setBusyAction('');
+    }
+  };
 
   const handleRunMatch = async () => {
     setBusyAction('match');
@@ -326,6 +350,42 @@ export default function ApplicationReviewPage() {
     );
   }
 
+  if (review.handoff && review.applicationId === applicationId) {
+    const handoff = review.handoff;
+    return (
+      <section className="max-w-xl space-y-4">
+        <h1 className="font-serif text-3xl font-bold">Read the application form?</h1>
+        <p className="break-words">{review.scholarship?.title} · {handoff.origin}</p>
+        <p className="leading-relaxed text-[var(--ink-2)]">
+          The private browser is paused. Scholaris can read the field names, types and requirements once,
+          then close the browser. It won’t copy your answers, fill in fields or submit the application.
+        </p>
+        <div className="flex flex-wrap gap-3">
+        {(['read', 'decline'] as const).map(action => (
+        <button key={action} type="button" disabled={Boolean(busyAction)} onClick={async () => {
+          setBusyAction(action);
+          setErrorMessage('');
+          try {
+            if (action === 'read') await confirmFormRead(handoff);
+            else await declineFormRead(handoff.id);
+            await loadReview();
+          } catch {
+            setErrorMessage('We couldn’t confirm the result. Refresh the status before continuing.');
+          } finally { setBusyAction(''); }
+        }} className={`min-h-[44px] rounded-md px-4 font-semibold disabled:opacity-50 ${action === 'read'
+          ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'border border-[var(--border)]'}`}>
+          {action === 'read' ? (busyAction === 'read' ? 'Reading form…' : 'Read form fields once')
+            : (busyAction === 'decline' ? 'Closing…' : 'Close without reading')}
+        </button>
+        ))}
+        </div>
+        {errorMessage && <p role="alert">{errorMessage}</p>}
+        <button type="button" disabled={Boolean(busyAction)} onClick={() => void loadReview()}
+          className="block min-h-[44px] underline">Refresh status</button>
+      </section>
+    );
+  }
+
   if (review.matchingPending || review.status === 'PREPARING' ||
       (review.status === 'REQUIRES_MANUAL_ACTION' && review.summary.totalFieldsCount === 0)) {
     const preparing = review.status === 'PREPARING';
@@ -344,8 +404,34 @@ export default function ApplicationReviewPage() {
             ? 'Matching the form to your saved profile and checking which answers are missing. You can return later.'
             : preparing
             ? 'Checking the portal for application fields. We’ll check for updates for one minute. You can also return later.'
+            : review.pausedSessionId
+            ? 'The portal asked for verification, so Scholaris closed its browser. Sign in or complete verification directly on the portal. If the form requires a login, finish your application there.'
             : 'Scholaris could not read the form. Check the portal for a login prompt or other required steps.'}
         </p>
+        {review.applicationId === applicationId && review.pausedSessionId && review.pilotViewer && (
+          <PortalViewer key={review.pausedSessionId} origin={review.pilotViewer} applicationId={applicationId}
+            pauseId={review.pausedSessionId} refresh={loadReview} />
+        )}
+        {review.portalUrl && (
+          <div className="space-y-3">
+            <a href={review.portalUrl} target="_blank" rel="noopener noreferrer"
+              className="inline-flex min-h-[44px] items-center rounded-md bg-[var(--primary)] px-4 text-sm font-semibold text-[var(--on-primary)]">
+              Open scholarship portal (new tab)
+            </a>
+            {review.pausedSessionId && (
+              <>
+                <p className="text-sm leading-relaxed text-[var(--ink-2)]">
+                  Check again only if the form is now public. A new check cannot use your login, cookies or verification codes.
+                </p>
+                <button type="button" disabled={Boolean(busyAction)} onClick={() => void handleRetryCheck()}
+                  className="min-h-[44px] rounded-md border border-[var(--border)] px-4 text-sm font-semibold disabled:opacity-50">
+                  {busyAction === 'retry' ? 'Requesting check…' : 'Check form again'}
+                </button>
+              </>
+            )}
+          </div>
+        )}
+        {preparing && statusMessage && <p role="status">{statusMessage}</p>}
         {errorMessage && <p role="alert">{errorMessage}</p>}
         <button type="button" className="min-h-[44px] text-sm font-semibold underline" onClick={() => void loadReview()}>
           Refresh status

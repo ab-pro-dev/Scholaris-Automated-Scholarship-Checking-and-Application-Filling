@@ -305,11 +305,19 @@ export class ApplicationService {
       }
     }
     const totalCount = application.fields.length;
+    let portalUrl: string | undefined;
+    if (application.status === 'REQUIRES_MANUAL_ACTION' && !totalCount &&
+        application.scholarship.verificationStatus !== 'SUSPICIOUS') {
+      try { portalUrl = applicationUrl(application.scholarship); } catch { /* Hide unsafe destinations. */ }
+    }
+    const latestSession = application.browserSessions[0];
     const unresolvedCount = unresolvedMissingItems.length;
 
     return {
       applicationId: application.id,
       status: application.status,
+      portalUrl,
+      pausedSessionId: portalUrl && latestSession?.sessionStatus === 'PAUSED_FOR_USER' ? latestSession.id : undefined,
       matchingPending: application.status === 'DRAFT' && totalCount > 0 &&
         Boolean(application.automationJobs?.some(job => job.type === 'EXTRACT_FORM')) && application.scholarship.verificationStatus !== 'SUSPICIOUS',
       userApprovedAt: application.userApprovedAt?.toISOString() || null,

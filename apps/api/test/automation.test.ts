@@ -19,7 +19,23 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
   let otherStudentToken = '';
 
   const mockPrisma = {
+    $queryRaw: async () => [],
+    $executeRaw: async () => 0,
+    handoffReservation: { findFirst: async () => null },
+    application: {
+      findFirst: async ({ where }: any) => ({
+        scholarship: { websiteUrl: 'https://example.org/', verificationStatus: 'VERIFIED' },
+        browserSessions: [...browserSessionsTable.values()].filter(s => s.applicationId === where.id),
+      }),
+      update: async ({ where, data }: any) => applicationsTable.set(where.id, { ...applicationsTable.get(where.id), ...data }),
+    },
     browserSession: {
+      updateMany: async ({ where, data }: any) => {
+        const session = browserSessionsTable.get(where.id);
+        if (session?.sessionStatus !== where.sessionStatus) return { count: 0 };
+        Object.assign(session, data);
+        return { count: 1 };
+      },
       findUnique: async ({ where, include }: any) => {
         const session = browserSessionsTable.get(where.id);
         if (!session) return null;
@@ -44,6 +60,11 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
       },
     },
     automationJob: {
+      create: async ({ data }: any) => {
+        const job = { ...data, id: randomUUID() };
+        automationJobsTable.set(job.id, job);
+        return job;
+      },
       update: async ({ where, data }: any) => {
         const existing = automationJobsTable.get(where.id) || {};
         const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -121,7 +142,7 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
     });
 
     automationJobsTable.set(testJobId, {
-      id: testJobId,
+      id: testJobId, applicationId: testAppId,
       type: 'EXTRACT_FORM',
       status: 'ACTIVE',
     });
@@ -177,7 +198,7 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
     expect(response.statusCode).toBe(403);
   });
 
-  it('POST /api/v1/automation/sessions/:id/resume resumes a PAUSED_FOR_USER session and resolves notifications', async () => {
+  it('POST /api/v1/automation/sessions/:id/resume reserves a new check after a pause and resolves notifications', async () => {
     const testSessionId = randomUUID();
     const testJobId = randomUUID();
     const testAppId = randomUUID();
@@ -188,7 +209,7 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
     });
 
     automationJobsTable.set(testJobId, {
-      id: testJobId,
+      id: testJobId, applicationId: testAppId,
       type: 'EXTRACT_FORM',
       status: 'ACTIVE',
     });
@@ -223,12 +244,15 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
     expect(response.statusCode).toBe(200);
     const body = JSON.parse(response.body);
     expect(body.success).toBe(true);
-    expect(body.data.resumed).toBe(true);
+    expect(body.data.dispatched).toBe(false);
+    expect(body.data.jobId).not.toBe(testJobId);
+    expect(automationJobsTable.get(body.data.jobId)).toMatchObject({ type: 'EXTRACT_FORM', status: 'QUEUED' });
+    expect(automationJobsTable.get(testJobId).status).toBe('FAILED');
+    expect(applicationsTable.get(testAppId).status).toBe('PREPARING');
 
-    // Verify session status updated to RUNNING
+    // The closed browser is never reported as running.
     const updated = browserSessionsTable.get(testSessionId);
-    expect(updated.sessionStatus).toBe('RUNNING');
-    expect(updated.errorMessage).toBeNull();
+    expect(updated.sessionStatus).toBe('ERROR');
 
     // Verify notification was marked read
     const notif = notificationsTable.get(testNotifId);
@@ -237,8 +261,10 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
 
   it('POST /api/v1/automation/sessions/:id/resume returns 400 when session is not in PAUSED_FOR_USER state', async () => {
     const testSessionId = randomUUID();
+    const applicationId = randomUUID();
+    applicationsTable.set(applicationId, { userId: testStudentId });
     browserSessionsTable.set(testSessionId, {
-      id: testSessionId,
+      id: testSessionId, applicationId,
       sessionStatus: 'RUNNING', // not paused
     });
 
@@ -254,13 +280,33 @@ describe('Automation & Session Handoff Endpoints (TASK-023)', () => {
     expect(body.error.message).toContain('Only PAUSED_FOR_USER sessions can be resumed');
   });
 
+  it('rejects missing confirmation, orphan sessions and submission replay', async () => {
+    const id = randomUUID();
+    const applicationId = randomUUID();
+    const jobId = randomUUID();
+    const retry = (payload: object) => app.inject({
+      method: 'POST', url: `/api/v1/automation/sessions/${id}/resume`,
+      headers: { authorization: `Bearer ${studentToken}` }, payload,
+    });
+    browserSessionsTable.set(id, { id, applicationId, jobId, sessionStatus: 'PAUSED_FOR_USER' });
+    expect((await retry({})).statusCode).toBe(400);
+    expect((await retry({ userConfirmed: false })).statusCode).toBe(400);
+    expect((await retry({ userConfirmed: true })).statusCode).toBe(403);
+    applicationsTable.set(applicationId, { userId: testStudentId });
+    automationJobsTable.set(jobId, { applicationId, status: 'ACTIVE', type: 'SUBMIT_APPLICATION' });
+    expect((await retry({ userConfirmed: true })).statusCode).toBe(400);
+    expect(browserSessionsTable.get(id).sessionStatus).toBe('PAUSED_FOR_USER');
+  });
+
   it('POST /api/v1/automation/sessions/:id/abort aborts the session and marks it as ERROR', async () => {
     const testSessionId = randomUUID();
     const testJobId = randomUUID();
 
-    automationJobsTable.set(testJobId, { id: testJobId, status: 'ACTIVE' });
+    const applicationId = randomUUID();
+    applicationsTable.set(applicationId, { userId: testStudentId });
+    automationJobsTable.set(testJobId, { id: testJobId, applicationId, type: 'EXTRACT_FORM', status: 'ACTIVE' });
     browserSessionsTable.set(testSessionId, {
-      id: testSessionId,
+      id: testSessionId, applicationId,
       jobId: testJobId,
       sessionStatus: 'PAUSED_FOR_USER',
     });

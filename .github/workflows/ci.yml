@@ -71,6 +71,10 @@ jobs:
           pnpm --filter @scholaris/database db:generate
           pnpm --filter @scholaris/database db:validate
 
+      - name: Rehearse login session migrations and authentication on isolated PostgreSQL
+        timeout-minutes: 5
+        run: bash packages/database/test/login-migration.sh
+
       - name: Check API startup and deploy migrations twice on disposable PostgreSQL
         env:
           DATABASE_URL: postgresql://ci:ci@localhost:5432/scholaris
@@ -122,3 +126,12 @@ jobs:
         run: |
           pnpm --filter @scholaris/api build
           pnpm --filter @scholaris/browser-worker build
+
+      - name: Build the production web client
+        env:
+          NEXT_TELEMETRY_DISABLED: '1'
+        run: pnpm --filter @scholaris/web build
+
+      - name: Verify cross-tab authentication, approval expiry and public evidence in Chromium
+        timeout-minutes: 5
+        run: pnpm --filter @scholaris/browser-worker run test:web-auth

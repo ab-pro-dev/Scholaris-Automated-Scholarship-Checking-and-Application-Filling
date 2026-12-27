@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -18,10 +18,13 @@ import {
   X,
 } from 'lucide-react';
 import {
-  clearAuthSession,
+  signOut,
+  hasCookieSession,
   fetchMe,
   getStoredUser,
+  SessionChangedError,
   StoredAuthUser,
+  watchDashboardSession,
 } from '@/lib/auth-client';
 
 const DASHBOARD_NAV = [
@@ -41,8 +44,18 @@ export default function DashboardLayout({
   const router = useRouter();
   const [authUser, setAuthUser] = useState<StoredAuthUser | null>(null);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [verificationFailed, setVerificationFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [isDark, setIsDark] = useState(false);
+
+  const signingOut = useRef(false);
+  useEffect(() => watchDashboardSession(() => {
+    // Drop all route state, including private form data and cached Next.js pages.
+    setAuthUser(null);
+    setCheckingAuth(true);
+    if (!signingOut.current) window.location.replace(getStoredUser() || hasCookieSession() ? '/dashboard' : '/login');
+  }), []);
 
   useEffect(() => {
     try {
@@ -65,13 +78,19 @@ export default function DashboardLayout({
     fetchMe()
       .then((me) => {
         if (!cancelled) {
+          setVerificationFailed(false);
           setAuthUser(me);
           setCheckingAuth(false);
         }
       })
-      .catch(() => {
+      .catch((error) => {
         if (!cancelled) {
-          clearAuthSession();
+          if (error instanceof SessionChangedError) return;
+          if (error.message !== 'UNAUTHORIZED') {
+            setVerificationFailed(true);
+            setCheckingAuth(false);
+            return;
+          }
           const target = pathname && pathname !== '/dashboard' ? pathname : '/dashboard';
           router.replace(`/login?redirect=${encodeURIComponent(target)}`);
         }
@@ -80,7 +99,7 @@ export default function DashboardLayout({
     return () => {
       cancelled = true;
     };
-  }, [pathname, router]);
+  }, [pathname, router, attempt]);
 
   const toggleTheme = () => {
     const next = !isDark;
@@ -93,10 +112,42 @@ export default function DashboardLayout({
     }
   };
 
-  const handleSignOut = () => {
-    clearAuthSession();
-    router.push('/login');
+  const handleSignOut = async () => {
+    signingOut.current = true;
+    setAuthUser(null);
+    setVerificationFailed(false);
+    setCheckingAuth(true);
+    try { await signOut(); } finally { window.location.replace('/login'); }
   };
+
+  if (verificationFailed) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center bg-[var(--bg)] px-6 text-[var(--ink)]">
+        <div className="max-w-sm">
+          <h1 className="text-xl font-semibold">We couldn’t verify your session</h1>
+          <p role="status" className="mt-2 text-sm leading-6">
+            {checkingAuth ? 'Checking your session…' : 'Check your connection and try again. If the service is busy, wait a moment.'}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center gap-4">
+            <button
+              type="button"
+              disabled={checkingAuth}
+              onClick={() => {
+                setCheckingAuth(true);
+                setAttempt(value => value + 1);
+              }}
+              className="min-h-11 rounded-lg bg-[var(--primary)] px-5 text-sm font-semibold text-[var(--on-primary)] hover:bg-[var(--primary-hover)] disabled:opacity-60"
+            >
+              Try again
+            </button>
+            <button type="button" onClick={handleSignOut} className="min-h-11 px-2 text-sm underline">
+              Sign out
+            </button>
+          </div>
+        </div>
+      </main>
+    );
+  }
 
   if (checkingAuth && !authUser) {
     return (

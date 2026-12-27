@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
-import { getStoredAccessToken } from '@/lib/auth-client';
+import { getStoredAccessToken, hasCookieSession, watchSessionChanges } from '@/lib/auth-client';
 import { TurnstileWidget } from '@/components/security/turnstile-widget';
 import {
   AlertTriangle,
@@ -227,7 +227,7 @@ export function HeroChecker() {
   const targetScholarshipPath = result
     ? `/scholarships?url=${encodeURIComponent(result.url)}`
     : '/scholarships';
-  const isSignedIn = typeof window !== 'undefined' && Boolean(getStoredAccessToken());
+  const isSignedIn = useSyncExternalStore(watchSessionChanges, () => hasCookieSession() || Boolean(getStoredAccessToken()), () => false);
   const applyHref = result
     ? isSignedIn
       ? targetScholarshipPath

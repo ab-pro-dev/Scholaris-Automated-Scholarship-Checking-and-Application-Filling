@@ -66,7 +66,7 @@ export class HandoffProtocolService {
     if (prisma && jobData.jobId) {
       try {
         await prisma.automationJob.update({
-          where: { id: jobData.jobId },
+          where: { id: jobData.jobId, status: 'ACTIVE' },
           data: {
             status: 'ACTIVE',
             errorLog: challenge.reason,
@@ -82,7 +82,7 @@ export class HandoffProtocolService {
     if (prisma && jobData.userId) {
       try {
         const linkUrl = jobData.applicationId
-          ? `/applications/${jobData.applicationId}`
+          ? `/applications/${jobData.applicationId}/review`
           : browserSessionId
           ? `/automation/sessions/${browserSessionId}`
           : '/scholarships';

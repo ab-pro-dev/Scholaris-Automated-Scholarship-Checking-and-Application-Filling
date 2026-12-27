@@ -14,17 +14,19 @@ import {
 } from '@scholaris/shared';
 import { RegisterInput, LoginInput } from '@scholaris/validation';
 import { env } from '../../config/env.js';
+import { LoginSessionService } from './login-session.service.js';
 
 export interface AuthResult {
   user: UserDTO;
   profile: UserProfileDTO;
-  tokens: AuthTokens;
+  tokens: AuthTokens & { sessionId?: string; expiresAt?: Date };
 }
 
 export class AuthService {
   constructor(
     private readonly prisma: PrismaClient,
-    private readonly jwt: JWT
+    private readonly jwt: JWT,
+    private readonly previousCookie?: string,
   ) {}
 
   async register(input: RegisterInput): Promise<AuthResult> {
@@ -64,11 +66,7 @@ export class AuthService {
       return { user, profile };
     });
 
-    const tokens = this.generateTokens({
-      sub: created.user.id,
-      email: created.user.email,
-      role: created.user.role,
-    });
+    const tokens = await this.issueTokens(created.user, 'registration');
 
     return {
       user: this.mapUserToDTO(created.user),
@@ -98,11 +96,7 @@ export class AuthService {
       throw new UnauthorizedError('Invalid email or password');
     }
 
-    const tokens = this.generateTokens({
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-    });
+    const tokens = await this.issueTokens(user, 'password');
 
     // Fallback if profile wasn't created
     let profile = user.profile;
@@ -220,11 +214,7 @@ export class AuthService {
         return { user: newUser, profile: newProfile };
       });
 
-      const tokens = this.generateTokens({
-        sub: created.user.id,
-        email: created.user.email,
-        role: created.user.role,
-      });
+      const tokens = await this.issueTokens(created.user, 'google');
 
       return {
         user: this.mapUserToDTO(created.user),
@@ -233,6 +223,10 @@ export class AuthService {
       };
     }
 
+    if ((user.googleId && user.googleId !== googleId) || user.email !== email || user.disabledAt ||
+        (env.AUTH_SESSION_MODE === 'cookie' && !user.googleId)) {
+      throw new UnauthorizedError('Google account verification failed');
+    }
     if (!user.googleId || !user.isEmailVerified) {
       user = await this.prisma.user.update({
         where: { id: user.id },
@@ -259,11 +253,7 @@ export class AuthService {
       });
     }
 
-    const tokens = this.generateTokens({
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-    });
+    const tokens = await this.issueTokens(user, 'google');
 
     return {
       user: this.mapUserToDTO(user),
@@ -273,30 +263,20 @@ export class AuthService {
   }
 
   async refreshToken(token: string): Promise<{ accessToken: string; expiresIn: number }> {
+    let decoded: JWTPayload;
     try {
-      const decoded = this.jwt.verify<JWTPayload>(token, {
-        key: env.JWT_REFRESH_SECRET,
-      });
-
-      const user = await this.prisma.user.findUnique({
-        where: { id: decoded.sub },
-      });
-
-      if (!user) {
-        throw new UnauthorizedError('User account not found');
-      }
-
-      const payload: JWTPayload = {
-        sub: user.id,
-        email: user.email,
-        role: user.role,
-      };
-
-      const accessToken = this.jwt.sign(payload, { expiresIn: '15m' });
-      return { accessToken, expiresIn: 900 };
+      decoded = this.jwt.verify<JWTPayload>(token, { key: env.JWT_REFRESH_SECRET });
     } catch {
       throw new UnauthorizedError('Invalid or expired refresh token');
     }
+
+    // Let the API error handler distinguish database outages from rejected credentials.
+    const user = await this.prisma.user.findUnique({ where: { id: decoded.sub } });
+    if (!user) throw new UnauthorizedError('Invalid or expired refresh token');
+
+    const payload: JWTPayload = { sub: user.id, email: user.email, role: user.role };
+    const accessToken = this.jwt.sign(payload, { expiresIn: '15m' });
+    return { accessToken, expiresIn: 900 };
   }
 
   async getMe(userId: string): Promise<{ user: UserDTO; profile: UserProfileDTO | null }> {
@@ -315,7 +295,29 @@ export class AuthService {
     };
   }
 
-  private generateTokens(payload: JWTPayload): AuthTokens {
+  async rotateCookie(value: string, expectedSessionId: string) {
+    const login = await new LoginSessionService(this.prisma).rotate(value, expectedSessionId);
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id: login.userId } });
+    return this.sessionTokens({ sub: user.id, email: user.email, role: user.role }, login);
+  }
+
+  private sessionTokens(payload: JWTPayload, login: Awaited<ReturnType<LoginSessionService['issue']>>) {
+    const expiresIn = Math.min(900, Math.floor((login.expiresAt.getTime() - Date.now()) / 1000));
+    if (expiresIn <= 0) throw new UnauthorizedError('Session expired');
+    const accessToken = this.jwt.sign({ ...payload, sid: login.sessionId, purpose: 'access' }, { expiresIn });
+    return { accessToken, expiresIn, sessionId: login.sessionId, expiresAt: login.expiresAt,
+      refreshToken: login.refreshSecret };
+  }
+
+  private async issueTokens(user: { id: string; email: string; role: JWTPayload['role']; sessionEpoch: bigint },
+    method: 'registration' | 'password' | 'google'): Promise<AuthResult['tokens']> {
+    const payload = { sub: user.id, email: user.email, role: user.role };
+    if (env.AUTH_SESSION_MODE === 'cookie') {
+      const login = await new LoginSessionService(this.prisma).issue({
+        userId: user.id, epoch: user.sessionEpoch, method,
+      }, this.previousCookie);
+      return this.sessionTokens(payload, login);
+    }
     const accessToken = this.jwt.sign(payload, { expiresIn: '15m' });
     const refreshToken = this.jwt.sign(payload, {
       key: env.JWT_REFRESH_SECRET,

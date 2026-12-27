@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { buildApp } from '../src/app.js';
@@ -220,6 +220,23 @@ describe('Authentication Module (POST /auth/register, /login, /refresh, /me)', (
     expect(body.success).toBe(true);
     expect(body.data.accessToken).toBeDefined();
     expect(body.data.expiresIn).toBe(900);
+  });
+
+  it('reports a database outage during refresh as 503 and accepts the same token after recovery', async () => {
+    const lookup = vi.spyOn(mockPrisma.user, 'findUnique').mockRejectedValueOnce(
+      Object.assign(new Error('Database unavailable'), { code: 'P1001' })
+    );
+    const refresh = () => app.inject({
+      method: 'POST', url: '/api/v1/auth/refresh', payload: { refreshToken: savedRefreshToken },
+    });
+    try {
+      const response = await refresh();
+      expect(response.statusCode).toBe(503);
+      expect(response.json().error.code).toBe('DATABASE_UNAVAILABLE');
+      expect((await refresh()).statusCode).toBe(200);
+    } finally {
+      lookup.mockRestore();
+    }
   });
 
   it('POST /api/v1/auth/refresh with invalid token returns 401', async () => {

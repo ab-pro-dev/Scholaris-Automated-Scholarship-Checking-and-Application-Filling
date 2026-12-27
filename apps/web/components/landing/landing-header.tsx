@@ -4,9 +4,12 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { ArrowRight, GraduationCap, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import {
-  clearAuthSession,
+  signOut,
+  hasCookieSession,
+  fetchMe,
   getStoredAccessToken,
   getStoredUser,
+  watchSessionChanges,
 } from '@/lib/auth-client';
 
 const NAV_LINKS = [
@@ -34,17 +37,25 @@ export function LandingHeader() {
       // ignore storage access issues
     }
 
-    const token = getStoredAccessToken();
-    const stored = getStoredUser();
-    if (token && stored?.user?.email) {
-      setSignedInEmail(stored.user.email);
-    }
+    let active = true;
+    const sync = () => {
+      setSignedInEmail(getStoredAccessToken() ? getStoredUser()?.user.email ?? null : null);
+      if (hasCookieSession() && !getStoredUser()) {
+        void fetchMe().then(me => {
+          if (active && getStoredUser()?.user.id === me.user.id) setSignedInEmail(me.user.email);
+        }).catch(() => {});
+      }
+      setMobileOpen(false);
+    };
+    sync();
+    const stop = watchSessionChanges(sync);
+    return () => { active = false; stop(); };
   }, []);
 
-  const handleSignOut = () => {
-    clearAuthSession();
+  const handleSignOut = async () => {
     setSignedInEmail(null);
     setMobileOpen(false);
+    if (!await signOut()) window.location.replace('/login');
   };
 
   useEffect(() => {

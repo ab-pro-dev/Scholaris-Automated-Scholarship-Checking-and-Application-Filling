@@ -1,7 +1,9 @@
 import { PrismaClient } from '@scholaris/database';
 import { NotFoundError, ForbiddenError, ValidationError } from '@scholaris/shared';
 import { ResumeSessionInput } from '@scholaris/validation';
+import { applicationUrl } from '../applications/application-url.js';
 import { enqueueAutomationJob } from './automation.queue.js';
+import { releaseInactiveReservations } from './handoff-reservations.js';
 
 export class AutomationService {
   constructor(private readonly prisma: PrismaClient) {}
@@ -25,136 +27,95 @@ export class AutomationService {
     }
 
     // Tenant isolation: verify user owns the associated application if attached
-    if (session.application && session.application.userId !== userId) {
+    if (session.application?.userId !== userId || (session.automationJob && session.automationJob.applicationId !== session.applicationId)) {
       throw new ForbiddenError('You do not have permission to view this session');
     }
 
     return session;
   }
 
-  /**
-   * Resumes a paused browser session after student confirms completing the login or CAPTCHA challenge.
-   */
-  async resumeSession(
-    userId: string,
-    sessionId: string,
-    _input: ResumeSessionInput = { userConfirmed: true }
-  ) {
+  // A challenge closes the ephemeral context. Only a new, read-only extraction
+  // may be requested. Never replay a preview or a possible submission.
+  private async closePause(userId: string, sessionId: string, retry: boolean) {
     const session = await this.getSession(userId, sessionId);
-
     if (session.sessionStatus !== 'PAUSED_FOR_USER') {
-      throw new ValidationError(
-        `Cannot resume session in status "${session.sessionStatus}". Only PAUSED_FOR_USER sessions can be resumed.`
-      );
+      throw new ValidationError('Only PAUSED_FOR_USER sessions can be resumed or cancelled.');
+    }
+    const job = session.automationJob;
+    const applicationId = session.applicationId;
+    if (!applicationId || !job || job.applicationId !== applicationId ||
+        job.type !== 'EXTRACT_FORM' || job.status !== 'ACTIVE') {
+      throw new ValidationError('This session is not a paused form check.');
     }
 
-    // Transactionally update session and resolve pending action notifications
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const updatedSession = await tx.browserSession.update({
-        where: { id: sessionId },
-        data: {
-          sessionStatus: 'RUNNING',
-          errorMessage: null,
+    return this.prisma.$transaction(async tx => {
+      // Serialize with private admission before checking the live slot.
+      await tx.$queryRaw`SELECT id FROM applications WHERE id = ${applicationId}::uuid
+        AND "userId" = ${userId}::uuid FOR UPDATE`;
+      await releaseInactiveReservations(tx);
+      if (await tx.handoffReservation.findFirst({ where: { applicationId, releasedAt: null } })) {
+        throw new ValidationError('End the private browser before changing this form check.');
+      }
+      const app = await tx.application.findFirst({
+        where: {
+          id: applicationId, userId, status: 'REQUIRES_MANUAL_ACTION',
+          userApprovedAt: null, submittedAt: null, fields: { none: {} },
         },
-        include: {
-          automationJob: true,
+        select: {
+          scholarship: { select: { applicationUrl: true, websiteUrl: true, verificationStatus: true } },
+          browserSessions: { orderBy: { createdAt: 'desc' }, take: 1, select: { id: true } },
         },
       });
-
-      if (session.jobId) {
-        await tx.automationJob.update({
-          where: { id: session.jobId },
-          data: {
-            status: session.automationJob?.type === 'EXTRACT_FORM' ? 'QUEUED' : 'ACTIVE',
-            errorLog: null,
-          },
-        });
+      if (!app || app.browserSessions[0]?.id !== sessionId ||
+          (retry && app.scholarship.verificationStatus === 'SUSPICIOUS')) {
+        throw new ValidationError('This form check is no longer available. Refresh your application.');
       }
-
-      // Mark associated notifications as read
+      const targetUrl = retry ? applicationUrl(app.scholarship) : '';
+      const message = retry ? 'Replaced by a new form check.' : 'Session aborted by student.';
+      const claim = await tx.browserSession.updateMany({
+        where: { id: sessionId, applicationId, jobId: job.id, sessionStatus: 'PAUSED_FOR_USER' },
+        data: { sessionStatus: 'ERROR', errorMessage: message },
+      });
+      if (!claim.count) throw new ValidationError('This pause has already been handled.');
+      await tx.automationJob.update({
+        where: { id: job.id, applicationId, status: 'ACTIVE', type: 'EXTRACT_FORM' },
+        data: { status: 'FAILED', errorLog: message },
+      });
+      await tx.application.update({
+        where: { id: applicationId, userId, status: 'REQUIRES_MANUAL_ACTION',
+          fields: { none: {} }, submittedAt: null, userApprovedAt: null },
+        data: { status: retry ? 'PREPARING' : 'DRAFT' },
+      });
       await tx.notification.updateMany({
         where: {
-          userId,
-          type: 'ACTION_REQUIRED',
-          isRead: false,
-          OR: [
-            { linkUrl: { contains: sessionId } },
-            session.applicationId ? { linkUrl: { contains: session.applicationId } } : {},
-          ],
+          userId, type: 'ACTION_REQUIRED', isRead: false,
+          linkUrl: { in: [`/automation/sessions/${sessionId}`, `/applications/${applicationId}`, `/applications/${applicationId}/review`] },
         },
         data: { isRead: true },
       });
-
-      return updatedSession;
-    });
-
-    // Enqueue BullMQ resume execution if background worker is active
-    if (session.automationJob) {
-      await enqueueAutomationJob({
-        jobId: session.automationJob.id,
-        applicationId: session.applicationId || undefined,
-        type: session.automationJob.type as any,
-        targetUrl: '',
-        userId,
-        isResumed: true,
-        resumedSessionId: sessionId,
+      if (!retry) return null;
+      const next = await tx.automationJob.create({
+        data: { applicationId, type: 'EXTRACT_FORM', status: 'QUEUED' },
       });
-    }
+      return { jobId: next.id, applicationId, userId, targetUrl, type: 'EXTRACT_FORM' as const };
+    });
+  }
 
+  async resumeSession(userId: string, sessionId: string, input: ResumeSessionInput) {
+    if (!input.userConfirmed) throw new ValidationError('Confirm the new form check first.');
+    const request = await this.closePause(userId, sessionId, true);
+    if (!request) throw new ValidationError('Form check unavailable.');
+    // Recovery can safely republish the stable queued ID after a lost acknowledgement.
+    const dispatched = await enqueueAutomationJob(request);
     return {
-      session: updated,
-      resumed: true,
-      message: 'Browser automation session resumed successfully.',
+      jobId: request.jobId, dispatched,
+      message: dispatched ? 'A new form check was queued.' : 'Form check saved. Waiting for the queue.',
     };
   }
 
-  /**
-   * Aborts a browser session when student chooses to cancel the automated task.
-   */
   async abortSession(userId: string, sessionId: string) {
-    const session = await this.getSession(userId, sessionId);
-
-    const updated = await this.prisma.$transaction(async (tx) => {
-      const updatedSession = await tx.browserSession.update({
-        where: { id: sessionId },
-        data: {
-          sessionStatus: 'ERROR',
-          errorMessage: 'Session aborted by student.',
-        },
-      });
-
-      if (session.jobId) {
-        await tx.automationJob.update({
-          where: { id: session.jobId },
-          data: {
-            status: 'FAILED',
-            errorLog: 'Session aborted by student.',
-          },
-        });
-      }
-
-      // Dismiss related action notifications
-      await tx.notification.updateMany({
-        where: {
-          userId,
-          type: 'ACTION_REQUIRED',
-          isRead: false,
-          OR: [
-            { linkUrl: { contains: sessionId } },
-            session.applicationId ? { linkUrl: { contains: session.applicationId } } : {},
-          ],
-        },
-        data: { isRead: true },
-      });
-
-      return updatedSession;
-    });
-
-    return {
-      session: updated,
-      aborted: true,
-      message: 'Browser automation session aborted.',
-    };
+    await this.closePause(userId, sessionId, false);
+    return { aborted: true, message: 'Form check cancelled. Your draft is saved.' };
   }
 
   /**

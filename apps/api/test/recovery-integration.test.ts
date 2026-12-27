@@ -1,3 +1,5 @@
+import { AutomationService } from '../src/modules/automation/automation.service.js';
+import { ApplicationService } from '../src/modules/applications/application.service.js';
 import { randomUUID } from 'node:crypto';
 import { expect, it } from 'vitest';
 import { PrismaClient, type AutomationJobType } from '@scholaris/database';
@@ -102,6 +104,23 @@ it.runIf(process.env.EXTRACTION_INTEGRATION === '1')(
           userApprovedAt: null, automationJobs: [{ status: 'FAILED' }],
         });
       }
+      const service = new AutomationService(prisma);
+      const review = await new ApplicationService(prisma).getApplicationReview(userId, paused.id);
+      const sessionId = (await paused.session()).id;
+      expect(review).toMatchObject({ portalUrl: targetUrl, pausedSessionId: sessionId });
+      const retry = () => service.resumeSession(userId, sessionId, { userConfirmed: true });
+      const results = await Promise.allSettled([retry(), retry()]);
+      expect(results.filter(r => r.status === 'fulfilled')).toHaveLength(1);
+      const retried = await paused.read();
+      expect(retried.status).toBe('PREPARING');
+      expect(retried.automationJobs).toMatchObject([
+        { id: paused.jobId, status: 'FAILED' }, { type: 'EXTRACT_FORM', status: 'QUEUED', attempts: 0 },
+      ]);
+      const check = await queue.getJob(retried.automationJobs[1].id);
+      expect(check?.data).toEqual({ jobId: retried.automationJobs[1].id, type: 'EXTRACT_FORM',
+        applicationId: paused.id, userId, targetUrl });
+      expect((await paused.session()).sessionStatus).toBe('ERROR');
+      await check?.remove();
       await dispatched?.remove();
       await replacement?.remove();
     } finally {

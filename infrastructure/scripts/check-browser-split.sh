@@ -156,3 +156,48 @@ docker exec "$controller" touch /tmp/browser-ready
 result=$(timeout 90 docker wait "$controller")
 docker logs "$controller"
 test "$result" = 0
+
+# Unlike the restart check, destroy each handoff sandbox before replacing it.
+# Keep the same controller connected so that cleanup cannot mask a stale handle.
+docker rm "$controller" >/dev/null
+controller="scholaris-browser-check-$$-handoff"
+sandbox=("${compose[@]}" -f infrastructure/scripts/handoff-sandbox.compose.yml)
+start_sandbox() {
+  "${sandbox[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 90 chromium
+  browser_id=$("${sandbox[@]}" ps -q chromium)
+  test -n "$browser_id"
+  test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.ReadonlyRootfs}}' "$browser_id")" = "no true"
+  test -z "$(docker inspect -f '{{range .Mounts}}{{if ne .Type "tmpfs"}}{{.Type}}{{end}}{{end}}' "$browser_id")"
+  docker exec "$browser_id" node -e '
+    const fs = require("node:fs");
+    for (const dir of ["/tmp", "/home/node", "/dev/shm"]) {
+      const file = dir + "/handoff-fixture";
+      fs.writeFileSync(file, "synthetic", { flag: "wx" });
+    }
+  '
+}
+start_sandbox
+"${sandbox[@]}" run -d --no-deps --name "$controller" browser-worker \
+  node --import tsx --input-type=module -e "$(cat infrastructure/scripts/handoff-sandbox.mjs)"
+for mode in graceful forced; do
+  wait_for_marker "AUTHENTICATED_$mode"
+  previous_id=$browser_id
+  if [[ $mode == graceful ]]; then
+    docker stop --timeout 15 "$previous_id" >/dev/null
+    expected_exit=0
+  else
+    docker kill --signal KILL "$previous_id" >/dev/null
+    expected_exit=137
+  fi
+  test "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$previous_id")" = "exited $expected_exit false"
+  wait_for_marker "DISCONNECTED_$mode"
+  docker rm --volumes "$previous_id" >/dev/null
+  remaining=$(docker ps -aq --no-trunc --filter "id=$previous_id")
+  test -z "$remaining"
+  start_sandbox
+  test "$browser_id" != "$previous_id"
+  docker exec "$controller" touch "/tmp/replaced-$mode"
+done
+result=$(timeout 90 docker wait "$controller")
+docker logs "$controller"
+test "$result" = 0

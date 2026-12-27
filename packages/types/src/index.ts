@@ -24,6 +24,8 @@ export interface AuthTokens {
 }
 
 export interface JWTPayload {
+  sid?: string;
+  purpose?: 'access';
   sub: string;
   email: string;
   role: UserRole;
@@ -418,6 +420,10 @@ export interface ReviewDocumentItem {
 }
 
 export interface ApplicationReviewDTO {
+  portalUrl?: string;
+  pausedSessionId?: string;
+  pilotViewer?: string;
+  handoff?: { id: string; version: number; origin: string };
   matchingPending?: boolean;
   previewJobId?: string;
   fillStatus?: 'QUEUED' | 'ACTIVE' | 'FAILED' | 'COMPLETED' | 'STALE' | null;

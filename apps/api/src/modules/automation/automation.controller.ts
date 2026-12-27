@@ -40,7 +40,7 @@ export class AutomationController {
     const { id } = request.params;
     const service = this.getService(request);
 
-    const input = request.body ? resumeSessionSchema.parse(request.body) : { userConfirmed: true };
+    const input = resumeSessionSchema.parse(request.body);
     const result = await service.resumeSession(userId, id, input);
 
     return reply.status(200).send({

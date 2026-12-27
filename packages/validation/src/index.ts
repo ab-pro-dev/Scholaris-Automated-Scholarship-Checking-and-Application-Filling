@@ -273,8 +273,7 @@ export type SubmitApplicationInput = z.infer<typeof submitApplicationSchema>;
 // ==========================================
 
 export const resumeSessionSchema = z.object({
-  userConfirmed: z.boolean().default(true),
-  notes: z.string().max(500).optional(),
-});
+  userConfirmed: z.literal(true),
+}).strict();
 
 export type ResumeSessionInput = z.infer<typeof resumeSessionSchema>;

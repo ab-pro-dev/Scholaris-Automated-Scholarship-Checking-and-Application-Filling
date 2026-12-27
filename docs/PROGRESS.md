@@ -6,12 +6,201 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-038B and TASK-038C passed on the local Docker host, including browser restart recovery.
+- **Current work** TASK-023 now launches the loopback viewer from application review for the synthetic portal. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Dashboard and private viewer (2026-12-27)
+
+- The application review page opens a separate window for test verification. The viewer uses localhost to isolate it from API cookies on 127.0.0.1. The dashboard checks the sending window, origin and nonce before issuing a one-use grant. The viewer detaches its opener and clears the image on freeze or disconnect.
+- The Chrome and disposable PostgreSQL flow passed with forged handshake messages, early keyboard exit, decline, one approved read, navigation rejection and revocation. Reviewed the viewer at 390px and 1080px. The test build used a local font fixture. Workspace and fixture type checks passed, along with 98 web tests and 312 API tests with four opt-in skips.
+- Only synthetic credentials and a simulated second factor were used. No live CAPTCHA, real portal or production gateway was enabled.
+
+### TASK-023 — Loopback viewer transport (2026-12-25)
+
+- Added approved browser-worker development dependencies ws and @types/ws. A temporary TLS listener now carries one-time attachment, input, binary images and freeze notifications. The portal remains offline. The harness supplies the grant and the relay still runs in process.
+- Fixed a late attachment race. Cancellation can accept a forced exit only with matching destruction evidence and a cancelled reservation. A read still requires requested shutdown.
+- All 168 worker tests passed, including five transport cases. Strict fixture and workspace type checks passed. The connected Chrome, Fastify and disposable PostgreSQL test passed decline, confirmed read, navigation and revocation using a local font fixture.
+
+### TASK-023 — Bind grants to pending viewer connections (2026-12-25)
+
+- Added expiring, single-attempt handles in the trusted test harness, grant digest storage and no-store grant responses. The pilot still uses an in-process bridge.
+- Workspace and browser fixture type checks passed. API tests passed 312 cases with four opt-in skips. Fresh and upgraded PostgreSQL checks rejected closed connections, substitution and replay. The cookie-mode Chrome flow passed confirmation, decline, navigation and revocation using a local font fixture.
+
+### TASK-023 — Independent pilot shutdown and restart recovery (2026-12-22)
+
+- A separate test-only process owns Chromium. The controller checks assignment-specific exit evidence before releasing a slot. Forced shutdown cannot authorize a field commit. Startup recovery ends abandoned access without replaying a read.
+- Four real Chromium checks passed for controller death, deadline, revocation and heartbeat loss. Disposable PostgreSQL checks covered abandoned interactive, frozen and reading states, stale evidence and repeated recovery. The cookie-mode browser flow passed confirmation, decline, navigation and revocation.
+- Workspace and pilot type checks passed. Worker tests passed 163 cases and API tests passed 311 with four opt-in skips. Local Chromium exit evidence does not prove deployment sandbox destruction.
+
+### TASK-023 — Confirmed private form read (2026-12-22)
+- Added a one-time, versioned confirmation and a separate close-without-reading action for the owning browser login. The pilot pins the frozen document and accepts only a reviewed field descriptor. No form values, approval or submission job are created.
+- The new read-state migration was rehearsed on disposable PostgreSQL only. After verified destruction, a transaction rechecks authorization, expiry, reservation, job, pause and field state, records the field, completes extraction, resolves the pause notification and returns the application to DRAFT.
+- The Chrome harness exercised both buttons by keyboard, rejected stale or missing consent and same-URL document replacement, and confirmed zero portal application writes. A concurrent expiry test caught a stale timestamp check. The final conditional update now checks the stored deadline; fresh and upgrade tests passed with cancellation, logout, expiry, unexpected metadata, concurrent confirmation and failed teardown.
+- Workspace types, 311 API tests (four opt-in skipped in that run), 163 worker tests and 98 web tests passed. The two opt-in database suites passed on each installation path. API, worker and default web builds passed, the latter after a Google Fonts retry. The cookie-mode test build used a local font fixture. This does not establish safe live portal access.
+
+### TASK-023 — Durable reservations and isolated viewer connection (2026-12-22)
+- Added a migration for one pilot slot, owner/login-bound reservations, ephemeral single-use grants, versioned transitions and explicit teardown acknowledgement. Public retry and abort lock the application and reject occupied reservations. Apply the new migration before deploying the updated public retry code.
+- The [browser integration](../apps/browser-worker/test/reserved-viewer.ts) mounts the pilot routes only in the test API. A separate offline Chrome viewer displayed JPEG frames and relayed individual synthetic keystrokes through login and second factor. It cleared its image at the form and rejected further input. No application writes occurred.
+- Verified repeated reservation requests, slot conflicts, public action exclusion, wrong origin, replay rejection, logout, expiry, cancellation and teardown fencing. Both PostgreSQL installation paths passed. Prisma validation, type checks, API and worker builds, 311 API tests and 163 worker tests passed. Four opt-in API tests were skipped in the general run; the migration runner separately exercised authentication and admission.
+- No production gateway, shared migration, portal credentials or external submission. The cookie-mode browser build used the local font fixture.
+
+### TASK-023 — Connected browser and API sessions (2026-12-22)
+- Added a coordinated opt-in mode for session-bound JWTs, database-backed user and admin guards, rotating HTTP-only refresh cookies, and server logout. The web client keeps credentials out of local storage, serializes cookie changes and offers retry for unconfirmed logout.
+- Verified with [real Chrome, Next.js, Fastify and disposable PostgreSQL](../apps/browser-worker/test/cookie-session.ts): registration, two-tab reload, logout, login, offline logout retry, session replacement, origin and transport checks, replay revocation and rejection of old access tokens. The cookie test build used a local font fixture after Google Fonts stalled.
+- Workspace type checks, API build, 311 general API tests, 98 web tests and both database rehearsals passed. No live Google sign-in, production traffic or shared database changes.
+
+### TASK-023 — Session and handoff admission backend (2026-12-22)
+- Approved architecture implementation. Added transactional session issuance, hashed opaque refresh credentials, rotation, replay revocation, current logout and logout-all with epoch enforcement. No migration or deployment performed on shared data.
+- Added a strict, transaction-scoped admission check for fresh login proof, explicit consent, owner, latest pause, active extraction, exact reviewed HTTPS target and a verified scholarship without fields, approval or submission. It does not allocate a browser or issue a grant.
+- API type check and build passed. General API run: 311 passed, four opt-in tests skipped. The disposable migration runner then passed both the existing auth contract and the new admission test on fresh and upgraded PostgreSQL 16, including concurrent credential reuse and cross-owner denial.
+
+### Submission, verification and startup checks (2026-12-22)
+- TASK-034: All 163 browser-worker tests passed, including the local Chromium lifecycle, receipt checks, ambiguous outcomes and 14 offline handoff cases. No external application was submitted.
+- TASK-035: Reproduced a disabled signing button after expiry with the API's actual eligibility rules. Recheck the review at expiry, retain drafts, and require fresh consent against the server-approved preview. The production web build and Chromium test passed, including blocked signing with unsaved edits.
+- TASK-037: Checked mobile and desktop evidence wording with intercepted responses. Unreadable results warn that a familiar domain is insufficient and label scam phrases as unassessed. Added regression coverage to the existing built-client CI command.
+- TASK-036: Both Dockerfile commands ran locally with isolated PostgreSQL 16 and Redis. Health reported a connected database and schema dumps matched before and after startup. Fresh and upgrade migration rehearsals passed repeat deployment, status, diff, constraints, cleanup, concurrency and Fastify authentication. No shared database was changed.
+- Both production images built and passed the [isolated startup check](../infrastructure/scripts/check-api-startup.sh). A non-API image failed as expected. Test containers and networks were removed.
+- Workspace type checks, 98 web tests and 311 API tests passed (three opt-in API suites skipped in the general run). All eight built-client scenarios passed on the final run. One earlier outage run observed two refresh attempts instead of one; the isolated rerun passed, and the intermittent failure remains unexplained. Hosted CI has not run.
+
+### TASK-042Z — Built-client authentication checks in CI (2026-12-22)
+- Added the production web build and a required five-minute browser test step to the existing verification job after Playwright installation. No deployment changes.
+- Parsed the workflow, checked shell syntax and ordering, and ran the two commands from the workflow with CI enabled. The build and all five intercepted browser scenarios passed. A forced browser launch failure returned exit 1.
+- Local verification used Node 24. The hosted Node 20 workflow has not run for these uncommitted changes.
+
+### TASK-042Y — Built-client cross-tab regression suite (2026-12-22)
+- Added the browser-worker test:web-auth command for the existing Next.js production build. It starts its own loopback server and tests two tabs using synthetic data and intercepted API calls.
+- All five scenarios passed twice, including shared refresh, holder closure, outage recovery, lock timeout and the unlocked fallback. Strict TypeScript checking passed. An intentionally failed browser launch returned exit 1. Verified local server cleanup after successful and failed runs.
+- The suite is opt-in. No runtime, server authentication or CI changes were made in this task.
+
+### TASK-042X — Cross-tab JWT refresh (2026-12-22)
+- Added exclusive refresh locking, a non-secret result revision and bounded lock and network waits. Existing waiters share renewal or outage results. Unsupported browsers retain per-tab behavior.
+- All 98 web tests, type checking and the production build passed. In two Chrome tabs with intercepted API replies, simultaneous 401s used one refresh, a closed holder required a second attempt, an outage used one refresh, the unlocked fallback used two and a lock timeout sent none. No protected writes occurred.
+- No cookie, server authentication or deployment changes. The recovery behavior assumes reusable refresh JWTs.
+
+### TASK-042W — Web logout and account-change synchronization (2026-12-22)
+- Added non-secret login revisions, sibling notifications, resume checks and stale request protection. The dashboard resets private page state on login replacement or logout. Public landing controls follow the shared identity.
+- All 92 web tests, web type checking and the production build passed. Two-tab Chrome checks used intercepted responses with identical synthetic token values, both with BroadcastChannel and with the storage fallback. Observed zero refreshes and zero protected writes.
+- No server or cookie changes. Cross-tab locking and atomic storage updates remain separate work.
+
+### TASK-042V — Two-tab Chromium rehearsal (2026-12-22)
+- Used offline Playwright tabs with intercepted requests to test Web Lock contention, JWT reuse, sequential HttpOnly cookie rotation, logout signals, interrupted holders and stale responses. Production code and credential handling were unchanged.
+- Fixed fixture timing issues around concurrent renewal and pending storage markers. All 11 focused cases passed three consecutive runs. The full browser-worker suite passed 163 tests, the web suite passed 86 and strict fixture type checking passed.
+- Results cover the isolated fixture. Real client integration and server revocation remain separate work.
+
+### TASK-042U — Disconnected two-tab simulation (2026-12-22)
+- Added a test-only model for simultaneous refresh, account changes, offline logout, interruption before and after dispatch, notification loss and unsupported browser features. Tested both reusable JWTs and proposed rotating cookies.
+- All 86 web tests passed, including 36 two-tab scenarios. Web type checking passed. No production authentication, browser listeners or storage keys changed.
+- The model uses explicit event ordering and synthetic state. Browser scheduling, cookie delivery and server revocation remain outside this rehearsal.
+
+### TASK-042T — Cross-tab authentication design (2026-12-22)
+- Documented shared locking, session-change signals, interruption recovery and unsupported browsers for the current JWT and proposed rotating cookie flows.
+- Reproduced two simultaneous refreshes in two Chrome 157 tabs against simulated API responses. Verified sibling notifications and that closing the lock holder allowed the waiting tab to acquire the lock. Checked source assumptions and document links. These checks establish the current baseline only.
+- No runtime, database or credential transport changes were made.
+
+### TASK-042S — Refresh outage recovery (2026-12-22)
+- Narrowed the API refresh error handler to JWT verification. A database connectivity error now reaches the existing 503 handler. The web client preserves local credentials on network failures, throttling, server errors and unusable refresh replies. A refresh 401 still clears them.
+- The dashboard offers manual verification or sign-out. Failed refreshes do not replay writes. A simulated database outage and seven web cases reproduced the issue before implementation.
+- All 50 web tests and 311 API tests passed with three opt-in API integrations skipped. API and web type checks and the web build passed. Chrome with simulated API responses verified keyboard recovery at 360 and 768 pixels and rejected credentials at 1280 pixels. No protected writes occurred.
+
+### TASK-042R — Shared refresh within a tab (2026-12-22)
+- Coordinated refresh by login generation and refresh value. Delayed GET rejections can reuse a renewed access token. A replacement login can refresh independently while an old request finishes.
+- Seven regression tests failed before the change. All 43 web tests, type checking and the production build passed afterward. In Chrome with simulated API replies, two overlapping dashboard 401s triggered one refresh and two successful retries. The two-tab account-switch check triggered zero stale refreshes.
+- Cross-tab refresh locking and the credential transport remain unchanged.
+
+### TASK-042Q — Delayed web authentication responses (2026-12-22)
+- Guarded refresh, request retries and profile caching with a local session generation and the original refresh value. Removed unconditional session clearing from the dashboard profile error handler.
+- Seventeen new regression cases failed before implementation. All 36 web tests, type checking and the production build passed afterward. A two-tab Chrome check on the built dashboard used simulated API replies. Two delayed 401s from the old login caused zero refreshes and the new profile loaded.
+- Current token storage remains unchanged. Another tab replacing an identical refresh value is indistinguishable with the current check.
+
+### TASK-042P — Prevent automatic replay of web mutations (2026-12-22)
+- The shared client sends writes once per call. A rejected write returns UNAUTHORIZED and removes only its matching access token. A later request can refresh independently. The storage and token contracts remain unchanged.
+- Eight regression cases failed before the change. All 15 request-count tests passed afterward, including approval, submission, late 401, lost response, 403 and 503 cases. Web type checking and the production build passed. The web test script uses the existing workspace tsx installation.
+
+### TASK-042O — Authentication cutover plan (2026-12-22)
+- Mapped API guards, credential issuance, web storage and sign-out callers to the proposed cutover. Documented the release sequence, acceptance checks, recovery and outstanding decisions about browser transport, provider identity, operations and pending submissions.
+- Checked 22 plan links against the repository and verified the storage keys, web callers, routes, guards, Compose configuration and schema. Corrected stale descriptions of session storage and refresh JWTs. No runtime or database changes.
+- The current web client retries writes after a 401. The next proposed task addresses that behavior before transport changes.
+
+### TASK-042N — CI session migration rehearsal (2026-12-22)
+- Added a five-minute verification step after Prisma generation and validation. It runs the existing disposable database rehearsal independently of the CI service database.
+- Parsed workflow YAML, checked step ordering and shell syntax, and executed the workflow command locally with CI enabled. Both database paths, rollback, four cleanup checks, 12 concurrency scenarios and both Fastify compatibility runs passed.
+- A simulated deployment failure returned exit 42 through the step. Container inventory was unchanged after success and failure. Local verification used Node 24. The hosted Node 20 workflow has not run for this change.
+
+### TASK-042M — Authentication response compatibility (2026-12-21)
+- Tested registration, password login, refresh, account and profile JSON with real Prisma records and Fastify injection. Checked JWT claims, error cases and profile reads for the pre-migration account. The synthetic session epoch and verifier stayed private.
+- Strict TypeScript checks passed. The default API suite passed 310 tests and skipped three opt-in integrations. The disposable runner separately passed the new integration on both database paths, plus migration, cleanup and concurrency checks. Authentication behavior remains unchanged.
+
+### TASK-042L — Session retention and cleanup (2026-12-21)
+- Verified the 500-session batch limit, expiry ordering, lock skipping, rollback and retry with 506 synthetic sessions and 1,012 credentials. Active and revoked sessions kept their credentials until the exact deadline. A later pass removed the skipped row after lock release.
+- Strict TypeScript compilation and two full disposable rehearsals passed, including fresh installation, seeded upgrade, rollback and all 12 concurrency cases. The final fixture restricts deletions to its generated owners. No scheduled jobs or runtime changes were introduced.
+
+### TASK-042K — Concurrent session transactions (2026-12-21)
+- Verified 12 race scenarios with synthetic records, two competing transactions and a third connection observing lock dependencies and committed data. Covered duplicate refresh, logout, disablement, stale sign-in and expiry during a lock wait.
+- Strict TypeScript compilation and two full disposable rehearsals passed. The final run also attempted refresh with the remaining credential and checked that account re-enablement cannot restore stale access. Runtime authentication and shared databases were unchanged.
+
+### TASK-042J — Additive login session migration (2026-12-21)
+- Added the user epoch and disablement fields, login sessions and refresh credentials. Preserved 0_init and added transactional SQL checks and a partial unique index.
+- Verified fresh installation, seeded upgrade, repeat deployment, zero schema diff, generated client reads, 19 named constraint rejection cases per database, cascading deletion and rollback. The disposable runner also verified lock timeout and a failure before commit.
+- Prisma validation and generation passed. All eight workspace type checks passed. The API suite passed 310 tests with two opt-in integrations skipped. No shared database, runtime authentication or viewer changes were made.
+
+### TASK-042I — Login session migration plan (2026-12-21)
+- Documented the proposed Prisma models, SQL constraints, retention, transaction ordering, upgrade checks and rollback boundaries. Added a disposable PostgreSQL 16 test plan covering fresh installs, existing accounts and concurrent clients.
+- Validated the existing Prisma schema and checked links, migration baseline, package scripts and PostgreSQL version. The proposed schema and retention settings still require approval. No SQL was generated or applied.
+
+### TASK-042H — Login session and revocation simulation (2026-12-21)
+- Used synthetic identities and fake time to test device isolation, refresh rotation, late responses, account changes and authorization deadlines. The viewer model checks authority again before recording completion and enforces login expiry independently of the lease.
+- Strict TypeScript checks passed for the three related suites. All 112 focused tests passed within the API run of 310 passed and two opt-in integration tests skipped.
+- The simulation exercises ordered operations in memory. Database concurrency and browser credential handling remain unverified.
+
+### TASK-042G — Login sessions and revocation design (2026-12-21)
+- Proposed per-login records, rotating refresh credentials, access checks on protected routes, separate recent sign-in proof and revocation across browser profiles. Corrected the logout endpoint description in the architecture document.
+- The proposal requires a coordinated cutover with one new sign-in, explicit schema and cookie transport approval, and a separate decision about pending submissions. No changes were made to deployed authentication, data or viewer access.
+- Checked source assumptions against 11 files and validated the proposal links. These checks cover the design only.
+
+### TASK-042F — Disconnected viewer simulation (2026-12-21)
+- Tested socket and owner binding, single-use access, acknowledgment loss, message limits, freeze and revocation. The simulated viewer blocks input and frames at the 30-second lease deadline, including delayed renewal responses.
+- Separated frozen-state authorization renewal from input and frame delivery. Heartbeats cannot restore the display or extend the two-minute inactivity limit.
+- The API suite passed 282 tests, including 43 protocol and 41 lifecycle cases. Two opt-in integration tests were skipped. Focused strict TypeScript checking passed. No listener, production authentication, browser stream or persistent store was added.
+
+### TASK-042E — Viewer transport and access controls (2026-12-21)
+- Proposed a single-use grant bound to the pending connection, owner and sandbox assignment. Freeze stops input and frames before dashboard confirmation. Detected disconnection stops access locally. A silent partition has a proposed 30-second maximum authorization lease.
+- Current token refresh does not establish recent sign-in and local logout cannot revoke a connected viewer. Require server-side session tracking and revocation before a live pilot.
+- Verified proposal references, lifecycle timing and assumptions against seven source files. These are documentation checks. No transport, schema, authentication or deployment changes were made.
+
+### TASK-042D — Disposable browser replacement (2026-12-21)
+- Extended the existing Docker smoke test with a read-only Chromium container and temporary profile storage. Production Compose settings are unchanged.
+- Verified graceful exit (0) and forced termination (137), controller disconnect, rejection of stale page handles, container removal and a new control path. Both replacements received HTTP 401 despite the fixture keeping old cookies valid. Browser storage and temporary marker checks passed.
+- The full local script passed after a registry connectivity retry. Existing isolation, upload and interrupted preview checks passed too. No disposable containers, images, networks or volumes remained. Public HTTPS navigation was not enabled for this run.
+- This test uses synthetic data and an offline browser context. It does not verify host memory erasure, provider logout or a live viewer.
+
+### TASK-042C — Offline privacy and write checks (2026-12-21)
+- Added six blocked-action cases and three privacy cases. No application writes reached the simulated provider. Synthetic markers stayed out of the checked console calls, errors, status and metadata. No prohibited capture calls were observed.
+- The first blocked-action run revealed that a page can close before its context. The fixture now waits for context teardown before releasing the slot and revokes on unexpected closure.
+- All 152 worker tests, 41 lifecycle tests and focused strict TypeScript checks passed. Production data stores, disk caches and viewer transport are outside this fixture. Live handoff remains disabled.
+
+### TASK-042B — Authenticated context continuity (2026-12-21)
+- Verified a two-step simulated login and a protected page in the same Chromium context. A second context had no access. After the original context closed, a fresh context still had no access.
+- A confirmed read committed only the synthetic field identifier after closure. Declining, cancelling, replacing the document or adding an unexpected control ended without a commit. No application writes were observed.
+- All 143 worker tests passed, including five new browser scenarios. All 41 lifecycle tests and the focused strict TypeScript check passed. No real credentials, live portal, production viewer or persistent database were used by the new tests.
+
+### TASK-042A — Local handoff lifecycle (2026-12-21)
+- Added a test-only TypeScript model and synthetic candidates. Covered eligibility, ownership, idempotent reservation, grant replay, one viewer, input freeze, confirmation, expiry, revocation, late results and slot quarantine.
+- All 41 lifecycle tests passed. The API suite passed 239 tests including those 41. Two opt-in integration tests were skipped. Strict TypeScript checking of the test and model passed separately.
+- Race checks exercise competing calls and both serial orders in one process. No browser, production route, storage adapter or distributed locking was added. The test assumes trusted supervisor events.
+
+### TASK-042 — Interactive handoff design (2026-12-21)
+- Proposed a dedicated disposable browser, one student viewer, explicit confirmation and metadata-only extraction. Retain manual completion and keep submission entirely separate.
+- Checked eight design references and compared assumptions against five source files. A structural check found one ordered success path, a cancellation or failure exit from every live state and no terminal restart.
+- Design verification only. No runtime implementation, credential handling, migration, dependencies or production changes were approved or applied.
+
+### TASK-041 — Portal challenge recovery (2026-12-21)
+- The old resume endpoint marked a closed session as running. It now requires explicit confirmation and consumes only a current, owned extraction pause. A new job returns the application to PREPARING. Lost dispatch acknowledgements use TASK-040 recovery. Cancellation returns a paused extraction to DRAFT.
+- Notifications open review. The student can open the provider separately or request another public check. A private login, CAPTCHA result or one-time code cannot transfer to the new context. This corrects earlier descriptions of live handoff.
+- Workspace type checks, 198 API tests and 138 worker tests passed. The separately enabled PostgreSQL and Redis recovery test verified two concurrent requests produced one queue entry. Playwright used fixture API responses at 390 and 1280 pixels and verified keyboard activation and progress. Font downloads timed out, so visual checks used fallback fonts.
 
 ### TASK-038B — Controller recovery across a browser restart (2026-12-21)
 - Extended the CI browser smoke script with a disposable PostgreSQL database and the production preview handler. The host stops Chromium during navigation. The controller stays running.
@@ -739,7 +928,7 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
    - `pnpm` is available (v12.21.0).
    - `python3` is available (v3.14.4).
    - `git` is available (v2.53.0).
-   - `docker` CLI needs to be installed via `sudo apt install docker.io docker-compose-v2`.
+   - Docker is available locally. Registry downloads were intermittent during API image verification.
 
 ---
 
@@ -756,4 +945,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Review how paused login and verification challenges resume after the browser context closes. Verify what the student can actually continue before changing the handoff flow.
+Continue TASK-023 with production sandbox shutdown supervision. Verify isolation, destruction evidence and quarantine on a disposable deployment before enabling live jobs. Keep public handoff disabled until transport, portal policy and deployment checks pass.

@@ -14,6 +14,14 @@ export interface IsolatedSessionContext {
 export class BrowserPool {
   private browser: Browser | null = null;
   private connecting?: Promise<Browser>;
+  private assigned = false;
+
+  static forAssignment(browser: Browser) {
+    const pool = new BrowserPool();
+    pool.assigned = true;
+    pool.browser = browser;
+    return pool;
+  }
 
   constructor(
     private readonly chromeExecutablePath: string = env.CHROME_PATH,
@@ -22,6 +30,7 @@ export class BrowserPool {
 
   async getBrowser(): Promise<Browser> {
     if (this.browser?.isConnected()) return this.browser;
+    if (this.assigned) throw new Error('Assigned browser unavailable');
     if (!this.connecting) {
       this.connecting = this.openBrowser().then(browser => {
         this.browser = browser;

@@ -10,6 +10,8 @@ import { TurnstileWidget } from '@/components/security/turnstile-widget';
 import {
   AuthSessionPayload,
   loginWithEmail,
+  logoutPending,
+  retryLogout,
   saveAuthSession,
 } from '@/lib/auth-client';
 
@@ -31,6 +33,13 @@ function LoginFormContent() {
   const [turnstileReset, setTurnstileReset] = useState(0);
   const [errorMessage, setErrorMessage] = useState('');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [pending, setPending] = useState(false);
+  React.useEffect(() => {
+    const retry = () => { void retryLogout().then(done => setPending(!done)); };
+    setPending(logoutPending());
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
+  }, []);
 
   const handleAuthenticated = (session: AuthSessionPayload) => {
     saveAuthSession(session);
@@ -77,6 +86,14 @@ function LoginFormContent() {
         </p>
       </div>
 
+      {pending && (
+        <p role="status" className="text-sm text-[var(--ink)]">
+          Signed out locally. Server sign-out is unconfirmed.{' '}
+          <button type="button" className="underline" onClick={() => void retryLogout().then(done => setPending(!done))}>
+            Retry sign-out
+          </button>
+        </p>
+      )}
       <GoogleOAuthButton
         mode="login"
         onSuccess={handleAuthenticated}

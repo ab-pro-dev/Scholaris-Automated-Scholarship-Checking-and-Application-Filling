@@ -30,8 +30,19 @@ export async function buildApp(opts: FastifyServerOptions = {}): Promise<Fastify
   const allowedOrigins = env.CORS_ORIGIN.split(',')
     .map((origin) => origin.trim())
     .filter(Boolean);
+  if (env.AUTH_SESSION_MODE === 'cookie') {
+    const origin = new URL(env.CORS_ORIGIN);
+    const local = env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1'].includes(origin.hostname);
+    if (origin.origin !== env.CORS_ORIGIN || (origin.protocol !== 'https:' && !(local && origin.protocol === 'http:'))) {
+      throw new Error('Cookie sessions require one exact trusted HTTPS dashboard origin');
+    }
+    if (env.NODE_ENV === 'production' && (!process.env.JWT_SECRET || env.JWT_SECRET.length < 32)) {
+      throw new Error('Cookie sessions require a configured signing secret');
+    }
+  }
   await app.register(cors, {
-    origin: allowedOrigins.length <= 1 ? (allowedOrigins[0] ?? '*') : allowedOrigins,
+    origin: env.AUTH_SESSION_MODE === 'cookie' ? allowedOrigins :
+      allowedOrigins.length <= 1 ? (allowedOrigins[0] ?? '*') : allowedOrigins,
     credentials: true,
   });
   await app.register(helmet, {

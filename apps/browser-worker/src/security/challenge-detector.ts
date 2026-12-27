@@ -43,7 +43,7 @@ export class ChallengeDetector {
               reason: 'Google reCAPTCHA verification challenge detected on page.',
               selectorFound: 'iframe[src*="recaptcha"], .g-recaptcha, #recaptcha',
               instructions:
-                'The scholarship portal requires human verification (Google reCAPTCHA). Please complete the challenge in the browser window to continue.',
+                'The scholarship portal requires human verification (Google reCAPTCHA). Please complete the challenge directly on the portal. Scholaris cannot reuse your verification.',
             };
           }
 
@@ -59,7 +59,7 @@ export class ChallengeDetector {
               reason: 'hCaptcha verification challenge detected on page.',
               selectorFound: 'iframe[src*="hcaptcha"], .h-captcha',
               instructions:
-                'The scholarship portal requires human verification (hCaptcha). Please complete the challenge in the browser window to continue.',
+                'The scholarship portal requires human verification (hCaptcha). Please complete the challenge directly on the portal. Scholaris cannot reuse your verification.',
             };
           }
 
@@ -78,7 +78,7 @@ export class ChallengeDetector {
               reason: 'Cloudflare Turnstile or anti-bot challenge detected on page.',
               selectorFound: '.cf-turnstile, #cf-challenge',
               instructions:
-                'Cloudflare browser verification detected. Please complete the verification in the portal window.',
+                'Cloudflare browser verification detected. Please complete the verification directly on the portal.',
             };
           }
 
@@ -90,7 +90,7 @@ export class ChallengeDetector {
               reason: 'Arkose Labs FunCaptcha challenge detected on page.',
               selectorFound: 'iframe[src*="arkoselabs"], #fc-iframe-wrap',
               instructions:
-                'Interactive puzzle verification detected. Please complete the challenge in the portal window.',
+                'Interactive puzzle verification detected. Please complete the challenge directly on the portal.',
             };
           }
 
@@ -105,7 +105,7 @@ export class ChallengeDetector {
               reason: 'Generic CAPTCHA verification element detected on page.',
               selectorFound: '[id*="captcha" i], [class*="captcha" i]',
               instructions:
-                'The scholarship portal requires human verification. Please solve the CAPTCHA in the portal window.',
+                'The scholarship portal requires human verification. Please solve the CAPTCHA directly on the portal.',
             };
           }
         }
@@ -131,7 +131,7 @@ export class ChallengeDetector {
               reason: 'External scholarship portal requires user authentication / login.',
               selectorFound: hasPasswordField ? 'input[type="password"]' : 'form[action*="login"]',
               instructions:
-                'The scholarship portal requires you to log into your account. Please log in directly in the portal window. Scholaris never collects or stores your external passwords.',
+                'The scholarship portal requires you to log into your account. Please log in directly on the portal. Scholaris never collects or stores your external passwords.',
             };
           }
         }
@@ -156,7 +156,7 @@ export class ChallengeDetector {
               reason: 'Two-Factor / Multi-Factor Authentication prompt detected on page.',
               selectorFound: 'input[name*="otp"], input[name*="code"]',
               instructions:
-                'Two-Factor Authentication (2FA) is required. Please check your authenticator app or phone and enter your verification code directly in the portal window.',
+                'Two-Factor Authentication (2FA) is required. Please check your authenticator app or phone and enter your verification code directly on the portal.',
             };
           }
         }

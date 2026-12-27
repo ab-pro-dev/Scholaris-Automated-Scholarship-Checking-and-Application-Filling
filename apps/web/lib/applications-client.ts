@@ -1,3 +1,4 @@
+import type { ApplicationReviewDTO } from '@scholaris/types';
 import {
   authenticatedFetch,
   DashboardApplicationItem,
@@ -33,6 +34,10 @@ export interface MissingInfoItem {
 }
 
 export interface ApplicationReviewData {
+  portalUrl?: string;
+  pausedSessionId?: string;
+  pilotViewer?: ApplicationReviewDTO['pilotViewer'];
+  handoff?: ApplicationReviewDTO['handoff'];
   matchingPending?: boolean;
   previewJobId?: string;
   fillStatus?: 'QUEUED' | 'ACTIVE' | 'FAILED' | 'COMPLETED' | 'STALE' | null;
@@ -84,6 +89,23 @@ export function getApplicationReview(id: string) {
   return authenticatedFetch<ApplicationReviewData>(
     `/api/v1/applications/${id}/review`
   );
+}
+
+export function retryFormCheck(sessionId: string) {
+  return authenticatedFetch<{ dispatched: boolean; message: string }>(
+    `/api/v1/automation/sessions/${sessionId}/resume`,
+    { method: 'POST', body: JSON.stringify({ userConfirmed: true }) }
+  );
+}
+
+export function declineFormRead(id: string) {
+  return authenticatedFetch(`/api/v1/handoffs/${id}`, { method: 'DELETE', body: '{}' });
+}
+
+export function confirmFormRead(handoff: NonNullable<ApplicationReviewData['handoff']>) {
+  return authenticatedFetch(`/api/v1/handoffs/${handoff.id}/confirm`, {
+    method: 'POST', body: JSON.stringify({ version: handoff.version, consent: true }),
+  });
 }
 
 export function requestFormPreview(id: string) {

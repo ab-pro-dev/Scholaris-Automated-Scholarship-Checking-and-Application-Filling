@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Private verification · Scholaris</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f7f6f1;color:#152d29;font:16px/1.5 system-ui}
+main{max-width:1344px;margin:auto;padding:clamp(14px,3vw,32px)}
+header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+h1{font:600 clamp(21px,4vw,30px)/1.2 Georgia,serif;margin:4px 0}
+small{font-weight:600}button{font:inherit;font-weight:600;background:#164c40;color:white;border:0;padding:11px 18px;border-radius:6px;cursor:pointer}
+button:focus-visible,img:focus-visible{outline:3px solid #99601e;outline-offset:4px}
+.surface{overflow:auto;max-height:62vh;border:1px solid #acbab4;background:white}
+.surface:focus-within{outline:3px solid #99601e;outline-offset:3px}
+img{display:block;width:100%;min-width:850px;cursor:crosshair}img:not([src]){display:none}
+p{margin:16px 0}footer{font-size:14px;color:#38554e;margin-top:14px}
+</style><script src="/viewer.js" defer></script></head>
+<body><main><header><div><small>Scholaris / Test portal</small><h1>portal.example.test</h1></div>
+<button type="button">End session</button></header>
+<p role="timer">Connecting to the test portal…</p>
+<div id="hint" role="alert"></div>
+<div class="surface"><img alt="Private portal" tabindex="0" aria-describedby="help"></div>
+<footer id="help">Use test credentials only. Click the portal to interact. Tab moves inside the portal. Escape returns to End session. You can also use the direct portal link in Scholaris.</footer>
+</main></body></html>

@@ -14,6 +14,7 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().optional(),
   TURNSTILE_SECRET_KEY: z.string().optional(),
   CORS_ORIGIN: z.string().default('http://localhost:3000'),
+  AUTH_SESSION_MODE: z.enum(['legacy', 'cookie']).default('legacy'),
   S3_ENDPOINT: z.string().default('http://localhost:9000'),
   S3_BUCKET: z.string().default('scholaris-documents'),
   S3_ACCESS_KEY: z.string().default('minioadmin'),

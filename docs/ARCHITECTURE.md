@@ -18,7 +18,7 @@
 | **Backend API** | Fastify v5, TypeScript | REST API (`/api/v1`), auth, route plugins, job dispatching, business logic, validation |
 | **Database & ORM** | PostgreSQL 16+, Prisma ORM | Relational data persistence, schema migrations, type-safe queries, relational integrity |
 | **Job Queue & Cache** | Redis 7+, BullMQ | Background job orchestration (browser automation, AI tasks, document parsing) |
-| **Browser Automation** | Playwright (Chromium) | Headless/headed browser sessions, form DOM analysis, automated input filling, human login handoff |
+| **Browser Automation** | Playwright (Chromium) | Headless/headed browser sessions, form DOM analysis, automated input filling, manual portal completion |
 | **Document Processing** | TypeScript (pdf-parse/pdfjs) + Python worker (PyMuPDF, Tesseract OCR) | Text extraction, OCR for scanned PDFs/images, metadata extraction |
 | **File Storage** | S3-Compatible Object Storage (MinIO locally / AWS S3 or Cloudflare R2 in prod) | Encrypted storage for student transcripts, identity documents, and resumes |
 | **AI Orchestration** | Custom `packages/ai` service | Google Gemini 2.5/Pro (primary) & OpenRouter (fallback), structured JSON outputs |
@@ -72,7 +72,7 @@ scholaris/
 │   │   │   ├── navigation/          # URL loader, redirect tracer, wait-for-ready
 │   │   │   ├── form-detection/      # DOM analyzer, field classification, label matching
 │   │   │   ├── field-filling/       # Text typing, dropdown selection, file upload
-│   │   │   ├── sessions/            # Interactive user handoff for login / CAPTCHA
+│   │   │   ├── sessions/            # Login and CAPTCHA challenge handling
 │   │   │   └── jobs/                # BullMQ worker handlers (verify-url, fill-form, submit)
 │   │   └── index.ts                 # Worker entrypoint
 │   │
@@ -202,8 +202,8 @@ All backend endpoints are scoped under `/api/v1` and organized into Fastify rout
 ### 4.1 Authentication & Profile Endpoints
 - `POST /api/v1/auth/register` — Create user account
 - `POST /api/v1/auth/login` — Authenticate and issue session tokens
-- `POST /api/v1/auth/logout` — Revoke session token
-- `POST /api/v1/auth/refresh` — Refresh expired access token
+- `POST /api/v1/auth/logout` — In [cookie mode](AUTH_CUTOVER.md), revoke the login matching the refresh cookie and expected session ID, then expire the cookie. Legacy mode signs out locally.
+- `POST /api/v1/auth/refresh` — Cookie mode rotates a one-use credential without extending the original session. Legacy mode accepts the reusable refresh JWT in JSON.
 - `POST /api/v1/auth/forgot-password` / `POST /api/v1/auth/reset-password`
 - `GET /api/v1/profile` & `PUT /api/v1/profile` — Profile CRUD
 - `GET/POST/PUT/DELETE /api/v1/profile/education` — Education records
@@ -239,7 +239,9 @@ The API checks up to ten extracted drafts on startup and five seconds after each
 - `POST /api/v1/applications/:id/draft-essay` — Request AI draft for a personal statement
 - **`POST /api/v1/applications/:id/approve`** — Require explicit confirmation, a signature and the current `previewJobId` returned by review. Record the preview ID alongside the timestamped signature.
 - `POST /api/v1/applications/:id/submit` — Dispatch a separately confirmed submission with a stable queue ID. The worker restores the signed form offline in a new session. A matching preview digest, unchanged live controls, a single same-origin submit action and fresh approval are required before the final click. A missing receipt after a possible click requires manual verification.
-- `GET /api/v1/automation/sessions/:id/stream` — SSE stream of browser worker status & live screenshots
+- `GET /api/v1/automation/sessions/:id` — Read an owned session record. A paused record represents a closed browser.
+- `POST /api/v1/automation/sessions/:id/resume` — Require `{ "userConfirmed": true }` for a new public extraction. Return the new job ID and whether dispatch was acknowledged. Task recovery can republish an unacknowledged job. No authenticated browser state transfers.
+- `POST /api/v1/automation/sessions/:id/abort` — Close a paused extraction and return the application to draft. Live interactive browser access is unavailable.
 
 ---
 

@@ -21,6 +21,17 @@ enum AuthProvider {
   GOOGLE
 }
 
+enum SessionRevocationReason {
+  LOGOUT
+  REMOTE_LOGOUT
+  LOGOUT_ALL
+  REPLACED
+  REUSE
+  DISABLED
+  PASSWORD_RESET
+  COMPROMISE
+}
+
 enum Gender {
   MALE
   FEMALE
@@ -203,6 +214,10 @@ model User {
   createdAt       DateTime     @default(now())
   updatedAt       DateTime     @updatedAt
 
+  sessionEpoch    BigInt       @default(0)
+  disabledAt      DateTime?    @db.Timestamptz(3)
+
+  loginSessions      LoginSession[]
   profile            UserProfile?
   educationRecords   EducationRecord[]
   languageSkills     LanguageSkill[]
@@ -216,6 +231,43 @@ model User {
   auditLogs          AuditLog[]
 
   @@map("users")
+}
+
+// See migration SQL for lifetime, epoch and revocation checks.
+model LoginSession {
+  id              String                   @id @default(uuid()) @db.Uuid
+  userId          String                   @db.Uuid
+  epoch           BigInt
+  provider        AuthProvider
+  createdAt       DateTime                 @default(now()) @db.Timestamptz(3)
+  authenticatedAt DateTime?                @db.Timestamptz(3)
+  expiresAt       DateTime                 @db.Timestamptz(3)
+  lastSeenAt      DateTime?                @db.Timestamptz(3)
+  revokedAt       DateTime?                @db.Timestamptz(3)
+  reason          SessionRevocationReason?
+
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  credentials RefreshCredential[]
+
+  @@index([userId, createdAt, id])
+  @@index([expiresAt, id])
+  @@map("login_sessions")
+}
+
+// Migration SQL also limits each login to one unconsumed credential.
+model RefreshCredential {
+  id         String    @id @default(uuid()) @db.Uuid
+  sessionId  String    @db.Uuid
+  generation Int
+  verifier   Bytes     @unique
+  issuedAt   DateTime  @db.Timestamptz(3)
+  expiresAt  DateTime  @db.Timestamptz(3)
+  consumedAt DateTime? @db.Timestamptz(3)
+
+  session LoginSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, generation])
+  @@map("refresh_credentials")
 }
 
 model UserProfile {
@@ -521,6 +573,28 @@ model ApplicationDocument {
 
   @@unique([applicationId, documentId])
   @@map("application_documents")
+}
+
+// One pilot slot. Released only after the supervisor confirms destruction.
+// References are snapshots: removing a login must never free an occupied slot.
+model HandoffReservation {
+  id            String    @id @default(uuid()) @db.Uuid
+  userId        String    @db.Uuid
+  sessionId     String    @db.Uuid
+  applicationId String    @db.Uuid
+  pauseId       String    @db.Uuid
+  requestId     String    @db.Uuid
+  assignment    String    @unique @default(uuid()) @db.Uuid
+  origin        String
+  policy        String
+  state         String    @default("RESERVED")
+  version       Int       @default(1)
+  expiresAt     DateTime  @db.Timestamptz(3)
+  releasedAt    DateTime? @db.Timestamptz(3)
+  reason        String?
+
+  @@unique([userId, requestId])
+  @@map("handoff_reservations")
 }
 
 model BrowserSession {
