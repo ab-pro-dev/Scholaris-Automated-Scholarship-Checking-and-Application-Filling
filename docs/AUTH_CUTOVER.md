@@ -8,19 +8,17 @@ The dashboard and API use 127.0.0.1. The test viewer uses localhost so it cannot
 
 Install OpenSSL with support for `req -addext`. The viewer test generates a temporary certificate and binds a random HTTPS/WSS port on 127.0.0.1. The test browser trusts that key for its lifetime. No system trust settings change.
 
-Build the cookie-mode web client, then run the browser test from the repository root with Docker and Chrome or Playwright Chromium installed. Reserve loopback ports 49172 and 49173. The test starts Next.js, Fastify and disposable PostgreSQL, uses synthetic accounts, and blocks other browser destinations. Rebuild normally afterwards to restore the default client.
+From the repository root, run the opt-in checks with Bash, Docker and Chrome or Playwright Chromium installed. Reserve loopback ports 49172 and 49173. Stop any other web build or Next.js process using the same output directory. Each suite starts Next.js, Fastify and disposable PostgreSQL, uses synthetic accounts and blocks other browser destinations.
 
 ```sh
-NEXT_PUBLIC_AUTH_SESSION_MODE=cookie NEXT_PUBLIC_API_URL=http://127.0.0.1:49173 pnpm --filter @scholaris/web build
-pnpm --filter @scholaris/browser-worker run test:cookie-session
-pnpm --filter @scholaris/browser-worker run test:viewer-revocation
-pnpm --filter @scholaris/browser-worker run test:viewer-failures
-pnpm --filter @scholaris/browser-worker run test:viewer-startup
-pnpm --filter @scholaris/browser-worker run test:viewer-concurrency
-pnpm --filter @scholaris/web build
+pnpm test:handoff
 ```
 
-Run the five suites sequentially because they share loopback ports. The revocation suite waits for the first live frame, then tests cross-tab logout, account replacement, account disablement and a simulated relay authorization failure. It delays delivery of the browser exit receipt to check that the reservation stays held.
+The [runner](../infrastructure/scripts/check-handoff.sh) builds the cookie-mode client for the loopback API and runs five suites sequentially because they share ports. It clears inherited suite selectors and public API and session overrides in its own process. It stops on the first failure and attempts the default web build on exit. A failed restore is reported separately. The first failure determines the exit code. If the process is forcibly killed or restoration fails, run `pnpm --dir apps/web build` before using the default client again.
+
+For a quick check of ordering and exit codes, run `bash infrastructure/scripts/check-handoff.test.sh`. This uses disposable packages with controlled failures and does not start the browser or database.
+
+The runner executes `test:cookie-session`, `test:viewer-revocation`, `test:viewer-failures`, `test:viewer-startup` and `test:viewer-concurrency`. The first suite checks cookie sessions, viewer launch and the private form read and decline flows. The revocation suite waits for the first live frame, then tests cross-tab logout, account replacement, account disablement and a simulated relay authorization failure. It delays delivery of the browser exit receipt to check that the reservation stays held.
 
 The failure suite uses keyboard input against an offline portal. It checks incorrect passwords, incorrect and expired codes, and an unsupported expired CAPTCHA screen. After each failure, it checks the direct portal link without following it, then opens a fresh viewer on the same paused application. The previous session cannot be reused. No real credentials, challenges or provider requests are involved.
 

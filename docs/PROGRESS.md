@@ -6,12 +6,18 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 has verified simultaneous dashboard launches for a single pilot slot. No real provider has been enabled. Public deployments still use manual completion and public retry.
+- **Current work** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Connected regression command (2026-12-28)
+
+- Added [`pnpm test:handoff`](AUTH_CUTOVER.md#test-the-connected-flow) for the cookie-session, revocation, challenge failure, startup and concurrency suites. All five passed in sequence with Chromium and disposable PostgreSQL, including a run with all individual suite flags inherited. Both Next.js builds used a temporary local font fixture. The default client was rebuilt successfully.
+- Direct package commands preserve the first failing exit status. The [runner checks](../infrastructure/scripts/check-handoff.test.sh) used disposable packages to verify order, early failure, suite failure, restore failure and combined failures.
+- Recorded the [frontend redesign](TASKS.md#planned-frontend-redesign) for later planning. No UI changes were made.
 
 ### TASK-023 — Simultaneous viewer launches (2026-12-28)
 
@@ -994,4 +1000,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Consolidate the five connected pilot suites into one opt-in regression command. Run them sequentially, restore the default web build even after failure and preserve the failing exit status. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Review the proposed frontend redesign with the user before implementation, starting with the landing-page hero and student dashboard. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

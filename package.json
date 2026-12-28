@@ -9,6 +9,7 @@
     "build": "pnpm --filter '*' build",
     "lint": "pnpm --filter '*' lint",
     "test": "pnpm --filter '*' test",
+    "test:handoff": "bash infrastructure/scripts/check-handoff.sh",
     "check-types": "pnpm -r --parallel check-types"
   },
   "devDependencies": {

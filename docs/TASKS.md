@@ -6,6 +6,10 @@ Tasks must be executed sequentially following their defined dependencies.
 
 ---
 
+## Planned frontend redesign
+
+**Deferred until the current handoff work is finished.** Plan a complete visual redesign of Scholaris with a distinctive landing-page hero, a clear explanation of scholarship verification and a student dashboard that makes next actions easy to find. Establish a consistent responsive, accessible design across all screens. Preserve existing workflows, API contracts, security and explicit submission approval. Review design directions with the user before implementation.
+
 ## Roadmap Overview
 
 | Phase | Description | Status |
@@ -303,7 +307,7 @@ Tasks must be executed sequentially following their defined dependencies.
   2. User receives notification with instructions to interact with session.
   3. Automation resumes only after user signals successful authentication.
   4. External account credentials are never logged or stored by Scholaris.
-- **Status** In progress. TASK-041 supports manual completion and public retry. The [offline portal pilot](INTERACTIVE_HANDOFF.md) verified confirmed reads, draft handoff, independent shutdown, recovery and [dashboard launch](VIEWER_TRANSPORT.md). The [host controller and supervisor](DEPLOYMENT.md#dedicated-handoff-sandbox-supervision) passed the local production-image smoke test. The synthetic policy is tested. Chevening remains manual-only after public guidance review. The [connected revocation suite](AUTH_CUTOVER.md#test-the-connected-flow) verified local shutdown and release ordering for four interruptions. The local dashboard also passed keyboard retry and manual fallback checks for failed login, wrong or expired codes and an unsupported CAPTCHA screen. The [startup suite](AUTH_CUTOVER.md#test-the-connected-flow) verified blocked popups, cancellation after a socket drop or lost reservation response, isolation across logins, expiry fallback and fresh launch. The two-tab concurrency suite verified exclusive attachment, cancellation isolation and retry after shutdown. Provider approval, deployed transport and target-host checks remain pending.
+- **Status** In progress. TASK-041 supports manual completion and public retry. The [offline portal pilot](INTERACTIVE_HANDOFF.md) verified confirmed reads, draft handoff, independent shutdown, recovery and [dashboard launch](VIEWER_TRANSPORT.md). The [host controller and supervisor](DEPLOYMENT.md#dedicated-handoff-sandbox-supervision) passed the local production-image smoke test. The synthetic policy is tested. Chevening remains manual-only after public guidance review. The [connected revocation suite](AUTH_CUTOVER.md#test-the-connected-flow) verified local shutdown and release ordering for four interruptions. The local dashboard also passed keyboard retry and manual fallback checks for failed login, wrong or expired codes and an unsupported CAPTCHA screen. The [startup suite](AUTH_CUTOVER.md#test-the-connected-flow) verified blocked popups, cancellation after a socket drop or lost reservation response, isolation across logins, expiry fallback and fresh launch. The two-tab concurrency suite verified exclusive attachment, cancellation isolation and retry after shutdown. All five connected suites passed with [`pnpm test:handoff`](AUTH_CUTOVER.md#test-the-connected-flow), including default build restoration. Provider approval, deployed transport and target-host checks remain pending.
 
 ---
 
