@@ -35,7 +35,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
     destroy: id => active!.destroy(id),
   }));
   return async (browser: Browser, access: string, dashboard?: Page,
-    action: 'end' | 'decline' | 'read' | 'failures' | 'startup' | Interruption = 'read') => {
+    action: 'end' | 'decline' | 'read' | 'failures' | { otherLogin: string; otherStudent: string } | Interruption = 'read') => {
     const interrupt = typeof action === 'function' || action === 'authority';
     const exited = latch();
     const acknowledge = latch();
@@ -53,9 +53,9 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
       applicationId: application.id, jobId: job.id, workerId: 'fixture', sessionStatus: 'PAUSED_FOR_USER',
     } });
     // Keep independent API assertions out of the real browser's rate-limit bucket.
-    const call = (method: 'GET' | 'POST' | 'DELETE', path: string, payload?: object) =>
+    const call = (method: 'GET' | 'POST' | 'DELETE', path: string, payload?: object, token = access) =>
       app.inject({ method, remoteAddress: '192.0.2.1', url: '/api/v1/' + path,
-        headers: { authorization: 'Bearer ' + access }, payload });
+        headers: { authorization: 'Bearer ' + token }, payload });
     const reserve = (requestId = randomUUID()) => call('POST', 'applications/' + application.id + '/handoffs',
       { requestId, pauseId: pause.id, consent: true });
     assert.throws(() => reservations.openConnection(portal));
@@ -129,7 +129,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
         const open = dashboard.getByRole('button', { name: 'Open private viewer' });
         await open.waitFor();
         if (process.env.CHECK_SCREENSHOTS) await dashboard.screenshot({ path: process.env.CHECK_SCREENSHOTS + '/launch.png' });
-        if (action === 'startup') {
+        if (typeof action === 'object') {
           const fallback = dashboard.getByRole('link', { name: 'Open scholarship portal (new tab)' });
           const rows = () => db.handoffReservation.findMany({ where: { applicationId: application.id } });
           const checkFallback = async () => {
@@ -172,25 +172,92 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
           assert.ok(unused.state === 'ENDED' && unused.reason === 'CANCELLED' && unused.releasedAt);
           await checkFallback();
 
-          // Lose the creation response. The dashboard cannot cancel an ID it never received.
           const reservePath = '**/api/v1/applications/*/handoffs';
-          let created = 0;
-          await dashboard.route(reservePath, async route => {
-            if (route.request().method() !== 'POST') return route.fallback();
-            const response = await route.fetch();
-            created = response.status();
-            await route.abort();
+          const path = 'applications/' + application.id + '/handoffs';
+          async function loseResponse(page: Page, blockCleanup: boolean) {
+            const before = (await rows()).length;
+            let posted = 0;
+            let cleanup = 0;
+            await page.route(reservePath, async route => {
+              if (route.request().method() === 'DELETE') {
+                cleanup++;
+                return blockCleanup ? route.abort() : route.fallback();
+              }
+              if (route.request().method() !== 'POST') return route.fallback();
+              const response = await route.fetch();
+              if (response.status() === 201) posted++;
+              await route.abort();
+            });
+            const abandoned = page.waitForEvent('popup');
+            await open.press('Enter');
+            const child = await abandoned;
+            if (!child.isClosed()) await child.waitForEvent('close');
+            await page.getByRole('status').filter({ hasText: 'The connection ended' }).waitFor();
+            await checkFallback();
+            await page.unroute(reservePath);
+            assert.equal(posted, 1);
+            assert.equal(cleanup, 1);
+            assert.equal((await rows()).length, before + 1);
+          }
+          await loseResponse(dashboard, false);
+          const recovered = (await rows()).find(row => row.id !== unused.id);
+          assert.ok(recovered?.releasedAt && recovered.reason === 'CANCELLED');
+          const repeated = { requestId: recovered.requestId, pauseId: pause.id };
+          assert.equal((await call('DELETE', path, repeated)).statusCode, 200);
+          assert.equal((await call('DELETE', path, { ...repeated, consent: true })).statusCode, 400);
+
+          // A late success while cleanup is pending must never request a viewer grant.
+          const created = latch();
+          const cleaning = latch();
+          const releaseCleanup = latch();
+          let grants = 0;
+          await dashboard.route(grantPath, route => {
+            if (route.request().method() === 'POST') grants++;
+            return route.fallback();
           });
-          const abandoned = dashboard.waitForEvent('popup');
-          await open.press('Enter');
-          const child = await abandoned;
-          if (!child.isClosed()) await child.waitForEvent('close');
-          await dashboard.unroute(reservePath);
-          await dashboard.getByRole('status').filter({ hasText: 'The connection ended' }).waitFor();
-          assert.equal(created, 201);
+          await dashboard.route(reservePath, async route => {
+            if (route.request().method() === 'POST') {
+              const response = await route.fetch();
+              created.release();
+              await cleaning.wait;
+              return route.fulfill({ response });
+            }
+            if (route.request().method() === 'DELETE') {
+              cleaning.release();
+              await releaseCleanup.wait;
+            }
+            return route.fallback();
+          });
+          try {
+            await open.press('Enter');
+            assert.ok(await Promise.race([created.wait.then(() => true), delay(8000, false, { ref: false })]));
+            const closed = dashboard.waitForResponse(r => r.request().method() === 'DELETE' &&
+              r.url().includes('/api/v1/handoffs/'));
+            await dashboard.getByRole('button', { name: 'End session' }).press('Enter');
+            assert.ok((await closed).ok());
+            assert.equal(grants, 0);
+          } finally {
+            cleaning.release();
+            releaseCleanup.release();
+          }
           await checkFallback();
+          await dashboard.unroute(grantPath);
+          await dashboard.unroute(reservePath);
+          assert.ok((await rows()).every(row => row.releasedAt));
+
+          // Block cleanup as well to preserve coverage of expiry as the final fallback.
+          await loseResponse(dashboard, true);
           const orphan = (await rows()).find(row => row.state === 'RESERVED');
           assert.ok(orphan && !orphan.releasedAt);
+          const match = { requestId: orphan.requestId, pauseId: pause.id };
+          for (const token of [action.otherStudent, action.otherLogin]) {
+            const result = await call('DELETE', path, match, token);
+            assert.equal(result.statusCode, 200);
+            assert.deepEqual(result.json().data, { processed: true });
+          }
+          await call('DELETE', path, repeated);
+          await call('DELETE', path, { ...match, pauseId: randomUUID() });
+          await call('DELETE', 'applications/' + randomUUID() + '/handoffs', match);
           assert.equal((await reserve()).statusCode, 409);
           // Advance only this unused fixture's deadline in disposable PostgreSQL.
           await db.handoffReservation.update({ where: { id: orphan.id }, data: { expiresAt: new Date(0) } });
@@ -222,6 +289,12 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
         assert.equal(await viewer.evaluate(() => window.opener), null);
         assert.deepEqual(await viewer.context().cookies(viewerOrigin), []);
         assert.equal(viewer.url(), viewerOrigin + '/');
+        if (typeof action === 'object') {
+          const current = await db.handoffReservation.findUniqueOrThrow({ where: { id } });
+          assert.equal((await call('DELETE', 'applications/' + application.id + '/handoffs',
+            { requestId: current.requestId, pauseId: pause.id })).statusCode, 200);
+          assert.equal((await db.handoffReservation.findUniqueOrThrow({ where: { id } })).state, 'INTERACTIVE');
+        }
         if (interrupt) {
           assert.ok(session);
           const { assignment, relay, page, fixture } = session;
@@ -307,7 +380,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
             assert.ok(await session.page.locator('input[name=password]').isVisible());
           }
         }
-        if (action === 'end' || action === 'failures' || action === 'startup') {
+        if (action === 'end' || action === 'failures' || typeof action === 'object') {
           await viewer.keyboard.press('Escape');
           await viewer.keyboard.press('Enter');
           const row = () => db.handoffReservation.findUniqueOrThrow({ where: { id } });

@@ -6,12 +6,18 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 has verified interrupted viewer startup and recovery in the synthetic portal pilot. No real provider has been enabled. Public deployments still use manual completion and public retry.
+- **Current work** TASK-023 now releases unused pilot reservations after a lost creation response using the original request ID. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Lost reservation response recovery (2026-12-28)
+
+- The dashboard retains one request ID per launch. If it loses the creation response, it sends a bounded cancellation to the pilot API. It never replays creation. A late success after cancellation cannot start a grant request.
+- The pilot processes `DELETE /api/v1/applications/:id/handoffs` under the same login lock used for admission. It only cancels an unreleased RESERVED row matching the authenticated user, session, application, pause and request ID. Valid requests return the same acknowledgement regardless of whether a match exists.
+- The [startup suite](AUTH_CUTOVER.md#test-the-connected-flow) passed twice with disposable PostgreSQL and Chromium. It verified immediate release, repeated cancellation, a delayed response after manual stop, account and login isolation, rejection of extra input, protection of an attached viewer and expiry fallback if cleanup also fails.
 
 ### TASK-023 — Interrupted viewer startup and recovery (2026-12-28)
 
@@ -982,4 +988,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Continue TASK-023 by testing recovery when the dashboard loses a reservation response. Evaluate using the original request ID to recover and cancel an unused reservation before expiry without creating a second slot or attaching a viewer. Keep public handoff disabled.
+Continue TASK-023 by testing simultaneous viewer launches from two dashboard tabs. Verify that only one viewer attaches and that a failed or cancelled attempt cannot interrupt the winner. Keep public handoff disabled.

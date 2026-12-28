@@ -23,7 +23,7 @@ Run the four suites sequentially because they share loopback ports. The revocati
 
 The failure suite uses keyboard input against an offline portal. It checks incorrect passwords, incorrect and expired codes, and an unsupported expired CAPTCHA screen. After each failure, it checks the direct portal link without following it, then opens a fresh viewer on the same paused application. The previous session cannot be reused. No real credentials, challenges or provider requests are involved.
 
-The startup suite simulates a blocked popup, terminates the loopback socket after grant issuance but before delivery, and drops a successful reservation response. It checks cancellation when the dashboard knows the ID. For the lost response, it advances only the unused row’s deadline in disposable PostgreSQL, then verifies expiry through the API and launches a fresh viewer. These tests do not shorten the configured lifetime or reclaim an attached slot.
+The startup suite simulates a blocked popup, terminates the loopback socket after grant issuance but before delivery, and drops a successful reservation response. When the creation response is lost, the dashboard sends a single cancellation using the original request ID and pause ID. The suite verifies that it releases the unused slot without a second creation request. It also checks a late creation response, repeated cancellation, a different account, a second login, mismatched identifiers and an attached viewer. When cleanup is blocked too, the suite advances only the unused row’s deadline in disposable PostgreSQL, then verifies expiry through the API and launches a fresh viewer. These tests do not shorten the configured lifetime or reclaim an attached slot.
 
 ### Configuration and limits
 

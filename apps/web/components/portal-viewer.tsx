@@ -23,21 +23,33 @@ export function PortalViewer({ origin, applicationId, pauseId, refresh }: Props)
     if (!popup) return setMessage('Allow pop-ups for this site or use the direct portal link.');
     const child = popup;
     const nonce = crypto.randomUUID();
+    const requestId = crypto.randomUUID();
+    const reservations = '/api/v1/applications/' + applicationId + '/handoffs';
     let phase = 'ready';
     let reservation: Reservation | undefined;
     let timer: ReturnType<typeof setTimeout>;
     const failed = 'The connection ended. Check the application status before trying again.';
+    const finished = () => phase === 'done';
     function finish(text: string, cancel = true) {
-      if (phase === 'done') return;
+      if (finished()) return;
+      const unknownReservation = cancel && phase === 'reserving' && !reservation;
       phase = 'done';
       clearTimeout(timer);
       window.removeEventListener('message', receive);
       window.removeEventListener('pagehide', leave);
       child.close();
       if (cancel && reservation) void declineFormRead(reservation.id).catch(() => {});
-      stop.current = null;
-      setActive(false);
-      setMessage(text);
+      function reset() {
+        stop.current = null;
+        setActive(false);
+        setMessage(text);
+      }
+      if (unknownReservation) {
+        // Never replay creation. A failed cleanup still leaves the server expiry in force.
+        void authenticatedFetch(reservations, {
+          method: 'DELETE', body: JSON.stringify({ requestId, pauseId }), signal: AbortSignal.timeout(5000),
+        }).then(reset, reset);
+      } else reset();
     }
     function leave() { finish('Viewer closed.'); }
     async function check() {
@@ -66,15 +78,15 @@ export function PortalViewer({ origin, applicationId, pauseId, refresh }: Props)
       phase = 'reserving';
       window.removeEventListener('message', receive);
       try {
-        const row = await authenticatedFetch<Reservation>('/api/v1/applications/' + applicationId + '/handoffs', {
-          method: 'POST', body: JSON.stringify({ requestId: crypto.randomUUID(), pauseId, consent: true }),
+        const row = await authenticatedFetch<Reservation>(reservations, {
+          method: 'POST', body: JSON.stringify({ requestId, pauseId, consent: true }),
         });
-        if (stop.current !== leave) return void declineFormRead(row.id).catch(() => {});
+        if (finished()) return void declineFormRead(row.id).catch(() => {});
         reservation = row;
         const { grant } = await authenticatedFetch<{ grant: string }>('/api/v1/handoffs/' + row.id + '/grant', {
           method: 'POST', body: JSON.stringify({ version: row.version, connectionId: data.connectionId }),
         });
-        if (stop.current !== leave || child.closed) return finish(failed);
+        if (finished() || child.closed) return finish(failed);
         child.postMessage({ type: 'grant', nonce, grant, expiresAt: row.expiresAt }, origin);
         phase = 'connected';
         clearTimeout(timer);

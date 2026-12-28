@@ -2,6 +2,7 @@ import { createHash, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { HandoffReservation, Prisma, PrismaClient } from '@scholaris/database';
 import { ConflictError, ForbiddenError } from '@scholaris/shared';
 import { z } from 'zod';
+import { requireHandoffLogin } from '../auth/login-session.service.js';
 import { checkHandoffAdmission } from './handoff-admission.js';
 
 type Identity = { userId: string; sessionId: string };
@@ -76,6 +77,19 @@ export class HandoffReservations {
       if (error instanceof Error && 'code' in error && error.code === 'P2002') throw busy();
       throw error;
     }
+  }
+
+  // A lost creation response leaves the dashboard with only its original request ID.
+  // Serialize with admission and never reclaim a slot that has attached a browser.
+  async cancelUnused(identity: Identity, applicationId: string, pauseId: string, requestId: string) {
+    await this.db.$transaction(async tx => {
+      await requireHandoffLogin(tx, identity, false);
+      await tx.handoffReservation.updateMany({
+        where: { userId: identity.userId, sessionId: identity.sessionId, applicationId, pauseId,
+          requestId, state: 'RESERVED', releasedAt: null },
+        data: { state: 'ENDED', reason: 'CANCELLED', releasedAt: new Date(), version: { increment: 1 } },
+      });
+    });
   }
 
   private async owned(tx: Tx, identity: Identity, id: string) {

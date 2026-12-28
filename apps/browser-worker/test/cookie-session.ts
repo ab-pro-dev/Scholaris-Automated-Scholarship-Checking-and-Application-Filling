@@ -125,7 +125,21 @@ test(startup ? 'blocked viewer, interrupted grant, lost reservation response and
     return (await (await loggedIn).json()).data.tokens.accessToken;
   };
   const passwordAccess = await signIn();
-  if (startup) return exerciseViewer(browser, passwordAccess, page, 'startup');
+  if (startup) {
+    // Independent cookie-mode logins without replacing the dashboard's cookie.
+    const independent = async (path: string, payload: object) => {
+      const result = await app.inject({ method: 'POST', url: '/api/v1/auth/' + path,
+        headers: { origin, 'x-scholaris-session': 'cookie' }, payload });
+      assert.ok([200, 201].includes(result.statusCode));
+      return result.json().data.tokens.accessToken as string;
+    };
+    const otherLogin = await independent('login', { email, password });
+    const otherStudent = await independent('register', { firstName: 'Other', lastName: 'Student',
+      email: randomUUID() + '@example.test', password });
+    assert.equal(await me(otherLogin), 200);
+    assert.equal(await me(otherStudent), 200);
+    return exerciseViewer(browser, passwordAccess, page, { otherLogin, otherStudent });
+  }
   if (failures) return exerciseViewer(browser, passwordAccess, page, 'failures');
   if (revocation) {
     await exerciseViewer(browser, passwordAccess, page, 'authority');

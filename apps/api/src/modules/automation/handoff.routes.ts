@@ -6,6 +6,7 @@ import type { HandoffReservations, ReadSupervisor } from './handoff-reservations
 
 const params = z.object({ id: z.string().uuid() }).strict();
 const body = z.object({ pauseId: z.string().uuid(), requestId: z.string().uuid(), consent: z.literal(true) }).strict();
+const cancellation = body.omit({ consent: true });
 const grantRequest = z.object({
   version: z.number().int().positive().safe(), connectionId: z.string().uuid(),
 }).strict();
@@ -25,6 +26,12 @@ export function handoffRoutes(reservations: HandoffReservations, supervisor: Rea
       const applicationId = params.parse(request.params).id;
       const data = await reservations.reserve(owner(request), { applicationId, ...body.parse(request.body) });
       return reply.code(201).send({ success: true, data });
+    });
+    server.delete('/api/v1/applications/:id/handoffs', async request => {
+      const { requestId, pauseId } = cancellation.parse(request.body);
+      await reservations.cancelUnused(owner(request), params.parse(request.params).id, pauseId, requestId);
+      // No disclosure of whether a matching reservation exists.
+      return { success: true, data: { processed: true } };
     });
     server.get('/api/v1/handoffs/:id', async request => ({
       success: true, data: await reservations.get(owner(request), params.parse(request.params).id),
