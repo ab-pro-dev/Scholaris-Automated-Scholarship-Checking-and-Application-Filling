@@ -35,7 +35,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
     destroy: id => active!.destroy(id),
   }));
   return async (browser: Browser, access: string, dashboard?: Page,
-    action: 'end' | 'decline' | 'read' | Interruption = 'read') => {
+    action: 'end' | 'decline' | 'read' | 'failures' | Interruption = 'read') => {
     const interrupt = typeof action === 'function' || action === 'authority';
     const exited = latch();
     const acknowledge = latch();
@@ -66,7 +66,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
       const pool = watch.pool;
       const fixture = fixturePortal(pool, true);
       try {
-        const { page, guard } = await fixture.open(undefined, undefined, { origin, policy });
+        const { page, surface: classify } = await fixture.open(undefined, undefined, { origin, policy });
         await page.goto(formUrl);
         const relay = new HandoffRelay(page, assignment, {
           authorize: (id, op) => {
@@ -89,7 +89,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
             }
           },
         }, async () => {
-          const surface = guard.surface(page.url());
+          const surface = await classify();
           if (surface === 'deny') return 'deny';
           if (surface === 'form') return await page.locator('form#application').count() === 1 ? 'form' : 'deny';
           return await page.locator('input[name=password],input[name=code],a[href="/application"]').count() === 1
@@ -180,7 +180,63 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
           assert.deepEqual(fixture.writes, []);
           return;
         }
-        if (action === 'end') {
+        if (action === 'failures') {
+          const fallback = dashboard.getByRole('link', { name: 'Open scholarship portal (new tab)' });
+          for (const failure of ['password', 'code', 'expired', 'captcha'] as const) {
+            assert.ok(session);
+            const { page, fixture, assignment, relay } = session;
+            const current = viewer;
+            let frame = 0;
+            const key = async (value: string) => {
+              await current.keyboard.press(value);
+              await current.locator('img[data-frame="' + ++frame + '"]').waitFor();
+            };
+            const type = async (name: string, text: string) => {
+              await key('Tab');
+              assert.ok(await page.locator('input[name=' + name + ']:focus-visible').count());
+              for (const value of text) await key(value);
+            };
+            await type('password', failure === 'password' ? 'wrong' : fixture.markers.password);
+            if (failure === 'captcha') fixture.requireUnsupportedCaptcha();
+            else if (failure !== 'password') {
+              await key('Enter');
+              await type('code', failure === 'code' ? 'wrong' : fixture.markers.code);
+              if (failure === 'expired') fixture.expireChallenge();
+            }
+            await current.keyboard.press('Enter');
+            await dashboard.getByRole('status').filter({ hasText: 'The connection ended' }).waitFor();
+            assert.deepEqual(fixture.failures, [failure]);
+            assert.deepEqual(fixture.authenticated, failure === 'password' ? [] : ['login']);
+            assert.deepEqual(fixture.writes, []);
+            await assert.rejects(relay.exchange({ type: 'key', key: 'Enter', sequence: frame + 2 }));
+            const row = () => db.handoffReservation.findUniqueOrThrow({ where: { id } });
+            for (let i = 0; i < 80 && !(await row()).releasedAt; i++) await delay(50);
+            const ended = await row();
+            assert.ok(ended.releasedAt && ended.state === 'ENDED' && await supervisor.destroyed(assignment));
+            assert.equal((await call('POST', 'handoffs/' + id + '/confirm',
+              { version: ended.version, consent: true })).statusCode, 403);
+            assert.equal(await db.applicationField.count({ where: { applicationId: application.id } }), 0);
+            assert.equal((await db.application.findUniqueOrThrow({ where: { id: application.id } })).userApprovedAt, null);
+            await open.focus();
+            await dashboard.keyboard.press('Tab');
+            assert.ok(await fallback.evaluate(el => document.activeElement === el));
+            assert.equal(await fallback.getAttribute('href'), formUrl);
+            assert.equal(await fallback.getAttribute('rel'), 'noopener noreferrer');
+            await session.pool.close();
+            const nextPopup = dashboard.waitForEvent('popup');
+            const nextReservation = dashboard.waitForResponse(r => r.url().endsWith('/handoffs') && r.request().method() === 'POST');
+            await dashboard.keyboard.press('Shift+Tab');
+            await dashboard.keyboard.press('Enter');
+            viewer = await nextPopup;
+            id = (await (await nextReservation).json()).data.id;
+            await viewer.locator('img[data-frame="0"]').waitFor();
+            assert.notEqual(id, ended.id);
+            assert.notEqual(session.assignment, assignment);
+            assert.deepEqual(await session.page.context().cookies(portal), []);
+            assert.ok(await session.page.locator('input[name=password]').isVisible());
+          }
+        }
+        if (action === 'end' || action === 'failures') {
           await viewer.keyboard.press('Escape');
           await viewer.keyboard.press('Enter');
           const row = () => db.handoffReservation.findUniqueOrThrow({ where: { id } });

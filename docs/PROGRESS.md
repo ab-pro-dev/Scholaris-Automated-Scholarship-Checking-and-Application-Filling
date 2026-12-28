@@ -6,12 +6,18 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 has verified active viewer revocation in the local synthetic portal pilot. No real provider has been enabled. Public deployments still use manual completion and public retry.
+- **Current work** TASK-023 has verified local viewer revocation, failed verification and fresh retries in the synthetic portal pilot. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Login and challenge failure recovery (2026-12-28)
+
+- Added [connected keyboard tests](AUTH_CUTOVER.md#test-the-connected-flow) for incorrect passwords, wrong or expired codes and a synthetic expired CAPTCHA screen. The dashboard reported a closed connection and kept its direct portal link keyboard-accessible. The suite checked the destination without opening it.
+- Each failure ended the old reservation, stopped Chromium and rejected further input and read confirmation. No fields, approval or portal writes were recorded. Each retry on the same pause received a different assignment and started on the password screen without portal cookies.
+- An initial timeout exposed a possible race between request interception and document loading. The pilot now waits up to two seconds for the approved document to load before classifying it. The connected cookie and revocation suites passed after the change. No real CAPTCHA service was contacted.
 
 ### TASK-023 — Active viewer revocation (2026-12-28)
 
@@ -970,4 +976,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Continue TASK-023 with synthetic login and challenge failure tests. Verify keyboard access, safe retry and manual fallback without reading fields or submitting an application. Keep public handoff disabled.
+Continue TASK-023 by testing interrupted viewer startup. Cover blocked popups, connection loss before grant attachment and recovery of unused reservations. Verify that manual completion remains available. Keep public handoff disabled.

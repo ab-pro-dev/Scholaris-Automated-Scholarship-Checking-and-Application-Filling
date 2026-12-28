@@ -14,10 +14,13 @@ Build the cookie-mode web client, then run the browser test from the repository 
 NEXT_PUBLIC_AUTH_SESSION_MODE=cookie NEXT_PUBLIC_API_URL=http://127.0.0.1:49173 pnpm --filter @scholaris/web build
 pnpm --filter @scholaris/browser-worker run test:cookie-session
 pnpm --filter @scholaris/browser-worker run test:viewer-revocation
+pnpm --filter @scholaris/browser-worker run test:viewer-failures
 pnpm --filter @scholaris/web build
 ```
 
-Run the two suites sequentially because they share loopback ports. The revocation suite waits for the first live frame, then tests cross-tab logout, account replacement, account disablement and a simulated relay authorization failure. It delays delivery of the browser exit receipt to check that the reservation stays held.
+Run the three suites sequentially because they share loopback ports. The revocation suite waits for the first live frame, then tests cross-tab logout, account replacement, account disablement and a simulated relay authorization failure. It delays delivery of the browser exit receipt to check that the reservation stays held.
+
+The failure suite uses keyboard input against an offline portal. It checks incorrect passwords, incorrect and expired codes, and an unsupported expired CAPTCHA screen. After each failure, it checks the direct portal link without following it, then opens a fresh viewer on the same paused application. The previous session cannot be reused. No real credentials, challenges or provider requests are involved.
 
 ### Configuration and limits
 

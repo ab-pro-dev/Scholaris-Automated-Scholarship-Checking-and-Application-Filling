@@ -24,6 +24,9 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
   const writes: string[] = [];
   const denied: string[] = [];
   const authenticated: Array<'login' | 'verify'> = [];
+  const failures: Array<'password' | 'code' | 'expired' | 'captcha'> = [];
+  let expired = false;
+  let captcha = false;
   let redirect: string | undefined;
 
   function html(body: string, status = 200, marker?: string): Response {
@@ -57,12 +60,23 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
         <button>Submit application</button>
       </form>`);
     }
-    if (method === 'POST' && url === loginUrl && request.postData() === 'password=' + markers.password) {
+    if (method === 'POST' && url === loginUrl) {
+      if (request.postData() !== 'password=' + markers.password) {
+        failures.push('password');
+        return html('Login failed', 401);
+      }
       authenticated.push('login');
+      if (captcha) {
+        failures.push('captcha');
+        return html('<section aria-label="CAPTCHA"><p>Challenge expired</p><button>Retry challenge</button></section>');
+      }
       return html('<form method="post" action="/verify"><input name="code" autocomplete="one-time-code"><button>Simulate second factor</button></form>', 200, markers.challenge);
     }
-    if (method === 'POST' && url === verifyUrl && cookie === 'fixture=' + markers.challenge &&
-        request.postData() === 'code=' + markers.code) {
+    if (method === 'POST' && url === verifyUrl && cookie === 'fixture=' + markers.challenge) {
+      if (expired || request.postData() !== 'code=' + markers.code) {
+        failures.push(expired ? 'expired' : 'code');
+        return html('Verification failed', 403);
+      }
       authenticated.push('verify');
       return html('<a href="/application">Open form</a>', 200, markers.session);
     }
@@ -85,6 +99,7 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
       throw error;
     }
     let blocked = false;
+    let destination = formUrl;
     async function deny(route: Route, reason: string) {
       blocked = true;
       denied.push(reason);
@@ -99,12 +114,19 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
     await session.context.route('**/*', async route => {
       const request = route.request();
       if (blocked || !guard.allow(request)) return deny(route, 'request');
+      destination = request.url();
       const response = await respond(request);
       // Never expose a redirect to Chromium. Following it could skip routing.
       if (response.status >= 300 && response.status < 400) return deny(route, 'redirect');
       await route.fulfill({ ...response, contentType: 'text/html' });
     });
-    return { ...session, guard };
+    // Request routing advances the policy before Chromium commits the new document.
+    // Only classify the approved destination once its controls have been parsed.
+    async function surface() {
+      await session.page.waitForURL(destination, { waitUntil: 'domcontentloaded', timeout: 2000 });
+      return guard.surface(session.page.url());
+    }
+    return { ...session, guard, surface };
   }
 
   async function expectDenied() {
@@ -120,6 +142,9 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
 
   return {
     open, expectDenied, writes, denied, authenticated, markers,
+    failures,
+    requireUnsupportedCaptcha() { captcha = true; },
+    expireChallenge() { expired = true; },
     redirectNextForm(destination: string) { redirect = destination; },
   };
 }

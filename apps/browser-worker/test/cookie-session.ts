@@ -12,7 +12,9 @@ import { test } from 'node:test';
 import { chromium } from 'playwright';
 
 const revocation = process.env.HANDOFF_REVOCATION === '1';
-test(revocation ? 'active viewer revocation and supervised release' : 'cookie sessions, private form read, decline, navigation and revocation', { timeout: 150_000 }, async t => {
+const failures = process.env.HANDOFF_FAILURES === '1';
+test(failures ? 'login rejection, failed and expired codes, unsupported CAPTCHA, fresh retry and manual fallback' :
+  revocation ? 'active viewer revocation and supervised release' : 'cookie sessions, private form read, decline, navigation and revocation', { timeout: 150_000 }, async t => {
   const web = new URL('../../web/', import.meta.url);
   const origin = 'http://127.0.0.1:49172';
   const api = 'http://127.0.0.1:49173';
@@ -121,6 +123,7 @@ test(revocation ? 'active viewer revocation and supervised release' : 'cookie se
     return (await (await loggedIn).json()).data.tokens.accessToken;
   };
   const passwordAccess = await signIn();
+  if (failures) return exerciseViewer(browser, passwordAccess, page, 'failures');
   if (revocation) {
     await exerciseViewer(browser, passwordAccess, page, 'authority');
     t.diagnostic('Relay authorization outage passed');
