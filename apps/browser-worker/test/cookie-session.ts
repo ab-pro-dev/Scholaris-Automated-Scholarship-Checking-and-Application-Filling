@@ -13,7 +13,9 @@ import { chromium } from 'playwright';
 
 const revocation = process.env.HANDOFF_REVOCATION === '1';
 const failures = process.env.HANDOFF_FAILURES === '1';
-test(failures ? 'login rejection, failed and expired codes, unsupported CAPTCHA, fresh retry and manual fallback' :
+const startup = process.env.HANDOFF_STARTUP === '1';
+test(startup ? 'blocked viewer, interrupted grant, lost reservation response and recovery' :
+  failures ? 'login rejection, failed and expired codes, unsupported CAPTCHA, fresh retry and manual fallback' :
   revocation ? 'active viewer revocation and supervised release' : 'cookie sessions, private form read, decline, navigation and revocation', { timeout: 150_000 }, async t => {
   const web = new URL('../../web/', import.meta.url);
   const origin = 'http://127.0.0.1:49172';
@@ -123,6 +125,7 @@ test(failures ? 'login rejection, failed and expired codes, unsupported CAPTCHA,
     return (await (await loggedIn).json()).data.tokens.accessToken;
   };
   const passwordAccess = await signIn();
+  if (startup) return exerciseViewer(browser, passwordAccess, page, 'startup');
   if (failures) return exerciseViewer(browser, passwordAccess, page, 'failures');
   if (revocation) {
     await exerciseViewer(browser, passwordAccess, page, 'authority');

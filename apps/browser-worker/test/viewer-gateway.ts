@@ -108,8 +108,11 @@ export async function startGateway(root: string) {
   const gateway = {
     origin: 'https://' + host, url: 'wss://' + host + '/v1/viewer', pin, cert,
     open: undefined as ((origin: string) => Pending) | undefined,
-    async close() {
+    disconnectViewers() {
       for (const socket of sockets.clients) socket.terminate();
+    },
+    async close() {
+      gateway.disconnectViewers();
       sockets.close();
       server.closeAllConnections();
       await new Promise<void>(resolve => server.close(() => resolve()));

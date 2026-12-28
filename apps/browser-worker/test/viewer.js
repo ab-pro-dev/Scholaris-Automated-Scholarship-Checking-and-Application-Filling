@@ -24,6 +24,9 @@ if (window.opener) {
       'Session ended. Return to Scholaris to check your application.';
     end.textContent = 'Close window';
     end.focus();
+    // Before the first frame, closing the popup signals the dashboard to
+    // cancel its unused reservation even if the grant was already sent.
+    if (!frozen && !image.hasAttribute('data-frame')) window.close();
   }
   end.onclick = () => ended ? window.close() : closeSession();
   window.addEventListener('pagehide', () => closeSession());

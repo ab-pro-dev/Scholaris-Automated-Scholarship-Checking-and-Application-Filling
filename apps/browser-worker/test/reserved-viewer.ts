@@ -35,7 +35,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
     destroy: id => active!.destroy(id),
   }));
   return async (browser: Browser, access: string, dashboard?: Page,
-    action: 'end' | 'decline' | 'read' | 'failures' | Interruption = 'read') => {
+    action: 'end' | 'decline' | 'read' | 'failures' | 'startup' | Interruption = 'read') => {
     const interrupt = typeof action === 'function' || action === 'authority';
     const exited = latch();
     const acknowledge = latch();
@@ -129,6 +129,77 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
         const open = dashboard.getByRole('button', { name: 'Open private viewer' });
         await open.waitFor();
         if (process.env.CHECK_SCREENSHOTS) await dashboard.screenshot({ path: process.env.CHECK_SCREENSHOTS + '/launch.png' });
+        if (action === 'startup') {
+          const fallback = dashboard.getByRole('link', { name: 'Open scholarship portal (new tab)' });
+          const rows = () => db.handoffReservation.findMany({ where: { applicationId: application.id } });
+          const checkFallback = async () => {
+            await open.waitFor();
+            await fallback.waitFor();
+            assert.equal(await fallback.getAttribute('href'), formUrl);
+            assert.equal(await fallback.getAttribute('rel'), 'noopener noreferrer');
+            assert.equal(session, undefined);
+            assert.equal(await db.applicationField.count({ where: { applicationId: application.id } }), 0);
+          };
+          // Simulate the browser refusing exactly one user-initiated popup.
+          await dashboard.evaluate(() => {
+            const original = window.open;
+            window.open = () => { window.open = original; return null; };
+          });
+          await open.press('Enter');
+          await dashboard.getByRole('status').filter({ hasText: 'Allow pop-ups' }).waitFor();
+          assert.equal((await rows()).length, 0);
+          await checkFallback();
+
+          // The API issues a real grant, but the pending socket disappears before delivery.
+          const pending = dashboard.waitForEvent('popup');
+          const grantPath = '**/api/v1/handoffs/*/grant';
+          let issued = 0;
+          await dashboard.route(grantPath, async route => {
+            if (route.request().method() !== 'POST') return route.fallback();
+            const response = await route.fetch();
+            issued = response.status();
+            gateway.disconnectViewers();
+            await route.fulfill({ response });
+          });
+          const cancelled = dashboard.waitForResponse(r => r.request().method() === 'DELETE' &&
+            r.url().includes('/api/v1/handoffs/'));
+          await open.press('Enter');
+          assert.ok((await cancelled).ok());
+          assert.ok((await pending).isClosed());
+          await dashboard.unroute(grantPath);
+          assert.equal(issued, 200);
+          const [unused] = await rows();
+          assert.ok(unused.state === 'ENDED' && unused.reason === 'CANCELLED' && unused.releasedAt);
+          await checkFallback();
+
+          // Lose the creation response. The dashboard cannot cancel an ID it never received.
+          const reservePath = '**/api/v1/applications/*/handoffs';
+          let created = 0;
+          await dashboard.route(reservePath, async route => {
+            if (route.request().method() !== 'POST') return route.fallback();
+            const response = await route.fetch();
+            created = response.status();
+            await route.abort();
+          });
+          const abandoned = dashboard.waitForEvent('popup');
+          await open.press('Enter');
+          const child = await abandoned;
+          if (!child.isClosed()) await child.waitForEvent('close');
+          await dashboard.unroute(reservePath);
+          await dashboard.getByRole('status').filter({ hasText: 'The connection ended' }).waitFor();
+          assert.equal(created, 201);
+          await checkFallback();
+          const orphan = (await rows()).find(row => row.state === 'RESERVED');
+          assert.ok(orphan && !orphan.releasedAt);
+          assert.equal((await reserve()).statusCode, 409);
+          // Advance only this unused fixture's deadline in disposable PostgreSQL.
+          await db.handoffReservation.update({ where: { id: orphan.id }, data: { expiresAt: new Date(0) } });
+          const expired = (await call('GET', 'handoffs/' + orphan.id)).json().data;
+          assert.equal(expired.state, 'ENDED');
+          assert.equal(expired.reason, 'EXPIRED');
+          assert.ok((await rows()).every(row => row.releasedAt));
+          await checkFallback();
+        }
         const popup = dashboard.waitForEvent('popup');
         // Reject forged events even when one or two handshake attributes match.
         await dashboard.evaluate(() => {
@@ -236,7 +307,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
             assert.ok(await session.page.locator('input[name=password]').isVisible());
           }
         }
-        if (action === 'end' || action === 'failures') {
+        if (action === 'end' || action === 'failures' || action === 'startup') {
           await viewer.keyboard.press('Escape');
           await viewer.keyboard.press('Enter');
           const row = () => db.handoffReservation.findUniqueOrThrow({ where: { id } });

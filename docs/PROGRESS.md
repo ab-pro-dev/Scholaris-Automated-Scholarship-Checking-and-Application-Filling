@@ -6,12 +6,18 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 has verified local viewer revocation, failed verification and fresh retries in the synthetic portal pilot. No real provider has been enabled. Public deployments still use manual completion and public retry.
+- **Current work** TASK-023 has verified interrupted viewer startup and recovery in the synthetic portal pilot. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Interrupted viewer startup and recovery (2026-12-28)
+
+- Reproduced a dropped gateway socket after grant issuance. The popup stayed open and the dashboard did not cancel within eight seconds. The pilot now closes the popup when startup fails before the first frame so the dashboard can cancel a known reservation.
+- The [connected startup suite](AUTH_CUTOVER.md#test-the-connected-flow) passed twice. A simulated blocked popup created no reservation. A real loopback disconnect resulted in cancellation and release. The manual portal link remained available and the same paused application could start a fresh viewer.
+- Dropping the creation response left the dashboard without an ID. The API correctly returned HTTP 409 while the unused slot was held. After advancing the fixture deadline in disposable PostgreSQL, the next status check expired and released the row. The test verifies cleanup on access. It skips the real waiting period.
 
 ### TASK-023 — Login and challenge failure recovery (2026-12-28)
 
@@ -976,4 +982,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Continue TASK-023 by testing interrupted viewer startup. Cover blocked popups, connection loss before grant attachment and recovery of unused reservations. Verify that manual completion remains available. Keep public handoff disabled.
+Continue TASK-023 by testing recovery when the dashboard loses a reservation response. Evaluate using the original request ID to recover and cancel an unused reservation before expiry without creating a second slot or attaching a viewer. Keep public handoff disabled.
