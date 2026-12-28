@@ -2,25 +2,18 @@
 import { randomUUID } from 'node:crypto';
 import type { Page, Request, Route } from 'playwright';
 import { BrowserPool } from '../src/browser/browser-pool.js';
+import { reviewPortal } from '../src/security/handoff-portal-policy.js';
 
 export const portal = 'https://portal.example.test';
-export const formUrl = portal + '/application';
+export const policy = reviewPortal({
+  origin: portal, version: 'fixture-v1', form: '/application',
+  steps: [{ path: '/login', field: 'password' }, { path: '/verify', field: 'code' }],
+});
+export const formUrl = policy.entry;
 const loginUrl = portal + '/login';
 const verifyUrl = portal + '/verify';
 
 type Response = { status: number; body: string; headers?: Record<string, string> };
-type Stage = 'login' | 'verify' | 'form';
-
-function allowed(request: Request, stage: Stage) {
-  if (!request.isNavigationRequest() || request.frame().parentFrame()) return false;
-  if (request.method() === 'GET') return request.url() === formUrl;
-  if (request.method() !== 'POST') return false;
-  const fields = [...new URLSearchParams(request.postData() ?? '').keys()];
-  return fields.length === 1 && (
-    (stage === 'login' && request.url() === loginUrl && fields[0] === 'password') ||
-    (stage === 'verify' && request.url() === verifyUrl && fields[0] === 'code')
-  );
-}
 
 export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
   const markers = {
@@ -30,7 +23,7 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
   };
   const writes: string[] = [];
   const denied: string[] = [];
-  const authenticated: Stage[] = [];
+  const authenticated: Array<'login' | 'verify'> = [];
   let redirect: string | undefined;
 
   function html(body: string, status = 200, marker?: string): Response {
@@ -77,13 +70,20 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
     return html('', 403);
   }
 
-  async function open(revoke: () => void = () => {}, observe?: (page: Page) => void) {
+  async function open(revoke: () => void = () => {}, observe?: (page: Page) => void,
+    binding = { origin: portal, policy: policy.version }) {
     const session = await pool.createIsolatedContext(10_000);
     if (observe) {
       observe(session.page);
       session.context.on('page', observe);
     }
-    let stage: Stage = 'login';
+    let guard: ReturnType<typeof policy.bind>;
+    try {
+      guard = policy.bind(session.page, binding);
+    } catch (error) {
+      await session.cleanup();
+      throw error;
+    }
     let blocked = false;
     async function deny(route: Route, reason: string) {
       blocked = true;
@@ -98,14 +98,13 @@ export function fixturePortal(pool: BrowserPool, viewerLayout = false) {
     await session.context.setOffline(true);
     await session.context.route('**/*', async route => {
       const request = route.request();
-      if (blocked || !allowed(request, stage)) return deny(route, 'request');
-      if (request.method() === 'POST') stage = stage === 'login' ? 'verify' : 'form';
+      if (blocked || !guard.allow(request)) return deny(route, 'request');
       const response = await respond(request);
       // Never expose a redirect to Chromium. Following it could skip routing.
       if (response.status >= 300 && response.status < 400) return deny(route, 'redirect');
       await route.fulfill({ ...response, contentType: 'text/html' });
     });
-    return session;
+    return { ...session, guard };
   }
 
   async function expectDenied() {

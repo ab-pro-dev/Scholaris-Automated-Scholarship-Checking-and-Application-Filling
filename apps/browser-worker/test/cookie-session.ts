@@ -11,7 +11,8 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { chromium } from 'playwright';
 
-test('cookie sessions, private form read, decline, navigation and revocation', { timeout: 150_000 }, async t => {
+const revocation = process.env.HANDOFF_REVOCATION === '1';
+test(revocation ? 'active viewer revocation and supervised release' : 'cookie sessions, private form read, decline, navigation and revocation', { timeout: 150_000 }, async t => {
   const web = new URL('../../web/', import.meta.url);
   const origin = 'http://127.0.0.1:49172';
   const api = 'http://127.0.0.1:49173';
@@ -109,14 +110,52 @@ test('cookie sessions, private form read, decline, navigation and revocation', {
   assert.equal(await me(), 401);
   assert.equal((await admin()).statusCode, 401);
   assert.ok(!await cookie());
-  await page.fill('#login-email', email);
-  await page.fill('#login-password', password);
-  const loggedIn = page.waitForResponse(r => r.url() === api + '/api/v1/auth/login' && r.request().method() === 'POST');
-  await page.click('form button[type=submit]');
-  await page.getByText(email, { exact: true }).first().waitFor();
-  assert.equal(await me(), 401);
-  assert.ok(await cookie());
-  const passwordAccess = (await (await loggedIn).json()).data.tokens.accessToken;
+  const signIn = async () => {
+    await page.fill('#login-email', email);
+    await page.fill('#login-password', password);
+    const loggedIn = page.waitForResponse(r => r.url() === api + '/api/v1/auth/login' && r.request().method() === 'POST');
+    await page.click('form button[type=submit]');
+    await page.getByText(email, { exact: true }).first().waitFor();
+    assert.equal(await me(), 401);
+    assert.ok(await cookie());
+    return (await (await loggedIn).json()).data.tokens.accessToken;
+  };
+  const passwordAccess = await signIn();
+  if (revocation) {
+    await exerciseViewer(browser, passwordAccess, page, 'authority');
+    t.diagnostic('Relay authorization outage passed');
+    await sibling.goto(origin + '/dashboard');
+    await sibling.getByText(email, { exact: true }).first().waitFor();
+    await exerciseViewer(browser, passwordAccess, page, async () => {
+      await sibling.getByText('Sign Out', { exact: true }).first().click();
+      await page.waitForURL(origin + '/login');
+      assert.equal(await me(passwordAccess), 401);
+    });
+    t.diagnostic('Cross-tab logout passed');
+    const priorAccess = await signIn();
+    await exerciseViewer(browser, priorAccess, page, async id => {
+      const result = await context.request.post(api + '/api/v1/auth/register', {
+        headers: { origin, 'x-scholaris-session': 'cookie' },
+        data: { firstName: 'Second', lastName: 'Student', email: randomUUID() + '@example.test', password },
+      });
+      assert.equal(result.status(), 201);
+      const other = (await result.json()).data.tokens.accessToken;
+      assert.equal(await me(priorAccess), 401);
+      assert.equal(await me(other), 200);
+      assert.equal((await app.inject({ url: '/api/v1/handoffs/' + id,
+        headers: { authorization: 'Bearer ' + other } })).statusCode, 403);
+    });
+    t.diagnostic('Account replacement passed');
+    await context.clearCookies();
+    await page.goto(origin + '/login');
+    const activeAccess = await signIn();
+    await exerciseViewer(browser, activeAccess, page, async () => {
+      await app.prisma.user.update({ where: { id: claims.sub }, data: { disabledAt: new Date() } });
+      assert.equal(await me(activeAccess), 401);
+    });
+    t.diagnostic('Disabled account passed');
+    return;
+  }
   await exerciseViewer(browser, passwordAccess, page, 'end');
   await exerciseViewer(browser, passwordAccess, page, 'decline');
   await exerciseViewer(browser, passwordAccess, page);

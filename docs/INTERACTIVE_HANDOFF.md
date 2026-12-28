@@ -4,6 +4,16 @@
 
 ## Implementation status
 
+### Portal review — 2026-12-28
+
+**Chevening remains manual-only.** The [official access FAQ](https://www.chevening.org/faqs/how-do-i-re-access-my-application-once-i-have-started-it/) describes applicant-specific links and a unique code. The [application guide](https://www.chevening.org/resource-hub/guidance/online-application-system/) describes account recovery, saving progress and final submission. These public instructions do not establish a safe list of read-only requests or permitted remote login operations. No login, live form request or policy registration was performed. Keep personal links and codes out of Scholaris.
+
+Before adding a real provider, review permitted use, authorized test access, exact origins and paths, challenge and redirect behavior, resource dependencies, expected form structure and all actions that can change an application. Record a versioned decision. Unsupported providers retain the direct portal path. Do not infer permission from a provider name, scholarship verification or a successful public page load.
+
+Only the synthetic portal uses the [worker policy](../apps/browser-worker/src/security/handoff-portal-policy.ts). The controller binds the reviewed origin and version to one page. Only the initial form navigation, sequential single-field login and verification posts, and subsequent form reads are supported. The narrow test input alphabet accepts lowercase letters, digits and hyphens. The fixture rejects redirects before delivery and never forwards requests to a network. The policy does not replace DNS, egress or destination checks.
+
+### Pilot implementation
+
 The offline pilot uses a [separate watchdog process](../apps/browser-worker/src/browser/handoff-watchdog.ts) per assignment. It owns Chromium and shares a random loopback Playwright endpoint only over controller IPC. Loss of IPC, a failed authorization renewal, 30 seconds without a heartbeat or the absolute deadline stops the browser. A disconnected assigned pool cannot launch a replacement.
 
 The [test supervisor](../apps/browser-worker/src/browser/supervised-browser.ts) requires a private, same-owner journal directory shared across controller restarts. It creates each assignment directory exclusively. The watchdog records exit only after observing the Chromium process exit. A confirmed read additionally requires a requested shutdown. On single-controller startup, call `recoverAbandoned` before serving requests. Recovery ends abandoned access, never resumes a read and only releases the matching assignment with exit evidence. Retry recovery after a delayed receipt. If the watchdog or journal is lost, keep the slot quarantined. The disposable test removes its journal at teardown. This local proof does not establish production sandbox or process-tree destruction.

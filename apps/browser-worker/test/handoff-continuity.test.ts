@@ -76,12 +76,7 @@ async function handoff(observe?: (page: Page) => void) {
     await page.locator('[name=password]').fill(fixture.markers.password);
     await page.getByRole('button', { name: 'Simulate login' }).click();
     await page.waitForURL(portal + '/login');
-    const probe = await context.newPage();
-    try {
-      expect((await probe.goto(formUrl))?.status()).toBe(401);
-    } finally {
-      await probe.close();
-    }
+    expect((await context.cookies(portal)).some(cookie => cookie.value === fixture.markers.session)).toBe(false);
     await page.locator('[name=code]').fill(fixture.markers.code);
     await page.getByRole('button', { name: 'Simulate second factor' }).click();
     await page.getByRole('link', { name: 'Open form' }).click();

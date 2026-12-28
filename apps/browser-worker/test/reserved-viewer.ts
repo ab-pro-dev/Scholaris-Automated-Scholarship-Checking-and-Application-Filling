@@ -7,10 +7,18 @@ import { handoffRoutes } from '../../api/src/modules/automation/handoff.routes.j
 import { HandoffReservations } from '../../api/src/modules/automation/handoff-reservations.js';
 import { PilotSupervisor } from '../src/browser/supervised-browser.js';
 import { HandoffRelay } from '../src/security/handoff-relay.js';
-import { fixturePortal, formUrl, portal } from './handoff-portal.js';
+import { fixturePortal, formUrl, portal, policy as reviewed } from './handoff-portal.js';
 
 import type { Gateway } from './viewer-gateway.js';
 import { connectViewer } from './viewer-client.js';
+import { setTimeout as delay } from 'node:timers/promises';
+
+type Interruption = 'authority' | ((reservationId: string) => Promise<void>);
+function latch() {
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  return { wait, release };
+}
 
 // The viewer can reach only the loopback gateway. The synthetic portal stays offline.
 export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root: string, gateway: Gateway) {
@@ -18,7 +26,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
   app.decorate('pilotViewer', viewerOrigin);
   assert.equal(process.env.NODE_ENV, 'test');
   const db = app.prisma;
-  const reservations = new HandoffReservations(db, new Map([[formUrl, 'fixture-v1']]), viewerOrigin);
+  const reservations = new HandoffReservations(db, new Map([[formUrl, reviewed.version]]), viewerOrigin);
   const supervisor = new PilotSupervisor(root);
   assert.notEqual(await reservations.recoverAbandoned(id => supervisor.destroyed(id)), 'quarantined');
   let active: ReadSupervisor | undefined;
@@ -26,7 +34,12 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
     read: (id, policy) => active!.read(id, policy),
     destroy: id => active!.destroy(id),
   }));
-  return async (browser: Browser, access: string, dashboard?: Page, action: 'end' | 'decline' | 'read' = 'read') => {
+  return async (browser: Browser, access: string, dashboard?: Page,
+    action: 'end' | 'decline' | 'read' | Interruption = 'read') => {
+    const interrupt = typeof action === 'function' || action === 'authority';
+    const exited = latch();
+    const acknowledge = latch();
+    let authorityDown = false;
     const decline = action === 'decline';
     const { sub } = app.jwt.verify<{ sub: string }>(access);
     const application = await db.application.create({ data: {
@@ -48,25 +61,37 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
     assert.throws(() => reservations.openConnection(portal));
     let viewer: Page | undefined;
     const start = async (assignment: string, disconnect: () => void) => {
-      const { expiresAt } = await db.handoffReservation.findUniqueOrThrow({ where: { assignment } });
+      const { expiresAt, origin, policy } = await db.handoffReservation.findUniqueOrThrow({ where: { assignment } });
       const watch = await supervisor.start(assignment, expiresAt);
       const pool = watch.pool;
       const fixture = fixturePortal(pool, true);
       try {
-        const { page } = await fixture.open();
+        const { page, guard } = await fixture.open(undefined, undefined, { origin, policy });
         await page.goto(formUrl);
         const relay = new HandoffRelay(page, assignment, {
-          authorize: (id, op) => op === 'heartbeat'
-            ? watch.renew(() => reservations.authorize(id, op)) : reservations.authorize(id, op),
+          authorize: (id, op) => {
+            const check = async () => {
+              if (authorityDown) throw new Error('Test authority unavailable');
+              await reservations.authorize(id, op);
+            };
+            return op === 'heartbeat' ? watch.renew(check) : check();
+          },
           async end(id, reason) {
             disconnect();
             await reservations.end(id, reason);
             await watch.destroy(id).catch(() => {});
-            if (await supervisor.destroyed(id)) await reservations.destroyed(id);
+            if (await supervisor.destroyed(id)) {
+              if (interrupt) {
+                exited.release();
+                await acknowledge.wait;
+              }
+              await reservations.destroyed(id);
+            }
           },
         }, async () => {
-          if (new URL(page.url()).origin !== portal) return 'deny';
-          if (await page.locator('form#application').count()) return 'form';
+          const surface = guard.surface(page.url());
+          if (surface === 'deny') return 'deny';
+          if (surface === 'form') return await page.locator('form#application').count() === 1 ? 'form' : 'deny';
           return await page.locator('input[name=password],input[name=code],a[href="/application"]').count() === 1
             ? 'challenge' : 'deny';
         }, async () => { /* The gateway sends frozen or closes the socket to blank the viewer. */ });
@@ -126,6 +151,35 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
         assert.equal(await viewer.evaluate(() => window.opener), null);
         assert.deepEqual(await viewer.context().cookies(viewerOrigin), []);
         assert.equal(viewer.url(), viewerOrigin + '/');
+        if (interrupt) {
+          assert.ok(session);
+          const { assignment, relay, page, fixture } = session;
+          const row = () => db.handoffReservation.findUniqueOrThrow({ where: { id } });
+          assert.equal((await row()).state, 'INTERACTIVE');
+          assert.equal(await supervisor.destroyed(assignment), false);
+          if (action === 'authority') authorityDown = true;
+          else await action(id);
+          const stopped = await Promise.race([exited.wait.then(() => true), delay(8000, false, { ref: false })]);
+          assert.ok(stopped, 'Browser did not stop after revocation');
+          assert.ok(page.isClosed() && await supervisor.destroyed(assignment));
+          if (!viewer.isClosed()) await viewer.locator('img[src]').waitFor({ state: 'detached' });
+          const blocked = await row();
+          assert.equal(blocked.state, 'ENDED');
+          assert.equal(blocked.releasedAt, null);
+          await assert.rejects(relay.exchange({ type: 'key', key: 'a', sequence: 1 }));
+          await assert.rejects(reservations.authorize(assignment));
+          const confirmation = await call('POST', 'handoffs/' + id + '/confirm',
+            { version: blocked.version, consent: true });
+          assert.ok([401, 403].includes(confirmation.statusCode));
+          if (action === 'authority') assert.equal((await reserve()).statusCode, 409);
+          acknowledge.release();
+          for (let i = 0; i < 50 && !(await row()).releasedAt; i++) await delay(50);
+          assert.ok((await row()).releasedAt);
+          assert.equal(await db.applicationField.count({ where: { applicationId: application.id } }), 0);
+          assert.equal((await db.application.findUniqueOrThrow({ where: { id: application.id } })).userApprovedAt, null);
+          assert.deepEqual(fixture.writes, []);
+          return;
+        }
         if (action === 'end') {
           await viewer.keyboard.press('Escape');
           await viewer.keyboard.press('Enter');
@@ -202,7 +256,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
       let reads = 0;
       active = {
         async read(id, policy) {
-          assert.equal(policy, 'fixture-v1');
+          assert.equal(policy, reviewed.version);
           reads++;
           return relay.readOnce(id, formUrl);
         },
@@ -272,6 +326,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
       assert.ok(!sandbox.isConnected());
       assert.equal(await db.automationJob.count({ where: { applicationId: application.id } }), 1);
     } finally {
+      acknowledge.release();
       active = undefined;
       gateway.open = undefined;
       await viewer?.close();

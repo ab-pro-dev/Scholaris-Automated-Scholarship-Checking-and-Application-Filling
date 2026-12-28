@@ -303,7 +303,7 @@ Tasks must be executed sequentially following their defined dependencies.
   2. User receives notification with instructions to interact with session.
   3. Automation resumes only after user signals successful authentication.
   4. External account credentials are never logged or stored by Scholaris.
-- **Status** In progress. TASK-041 supports manual completion and public retry. The [offline portal pilot](INTERACTIVE_HANDOFF.md) verified confirmed reads, draft handoff, independent shutdown, recovery and [dashboard launch](VIEWER_TRANSPORT.md). The [host controller and supervisor](DEPLOYMENT.md#dedicated-handoff-sandbox-supervision) passed the local production-image smoke test. Live authorization, deployed transport and isolation, reviewed portal policies and target-host checks remain pending.
+- **Status** In progress. TASK-041 supports manual completion and public retry. The [offline portal pilot](INTERACTIVE_HANDOFF.md) verified confirmed reads, draft handoff, independent shutdown, recovery and [dashboard launch](VIEWER_TRANSPORT.md). The [host controller and supervisor](DEPLOYMENT.md#dedicated-handoff-sandbox-supervision) passed the local production-image smoke test. The synthetic policy is tested. Chevening remains manual-only after public guidance review. The [connected revocation suite](AUTH_CUTOVER.md#test-the-connected-flow) verified local shutdown and release ordering for four interruptions. Provider approval, deployed transport and target-host checks remain pending.
 
 ---
 

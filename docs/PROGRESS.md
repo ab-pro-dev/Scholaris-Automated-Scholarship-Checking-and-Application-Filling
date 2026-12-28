@@ -6,12 +6,24 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 has passed local production-image checks with the deployment controller connected to the host supervisor. Public deployments still use manual completion and public retry.
+- **Current work** TASK-023 has verified active viewer revocation in the local synthetic portal pilot. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Active viewer revocation (2026-12-28)
+
+- Ran the [connected revocation suite](AUTH_CUTOVER.md#test-the-connected-flow) with Chromium, the dashboard, Fastify and disposable PostgreSQL. After the first frame, tested logout in another tab, replacement by a different account, account disablement and an injected relay authorization error.
+- Verified viewer blanking or closure, rejected input and confirmation, zero saved fields, no approval and no portal writes. Held back the exit acknowledgement after supervised browser shutdown and verified the reservation stayed unreleased until acknowledgement. With valid credentials during the injected outage, a new reservation returned HTTP 409.
+- The original cookie-session flow also passed. These tests cover the local pilot only.
+
+### TASK-023 — Portal request policy and first provider review (2026-12-28)
+
+- Bound the offline viewer to the reviewed origin, version, original main frame and ordered login steps. Denied unexpected destinations, secondary frames, premature form navigation, replay and ambiguous inputs. Replaced the extra-window login probe with a session-cookie check and explicit secondary-window denial coverage.
+- Reviewed [Chevening public guidance](INTERACTIVE_HANDOFF.md#portal-review--2026-12-28). The application path stays manual. No student credentials or real application links were used.
+- Passed 193 worker tests including 25 new policy cases, workspace and targeted fixture type checks, and the connected Chrome and PostgreSQL flow. Rebuilt the default web client after the cookie-mode run using a local font fixture.
 
 ### TASK-023 — Deployment controller and production image verification (2026-12-28)
 
@@ -958,4 +970,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Continue TASK-023 by reviewing a specific portal and testing an explicit allowlist for navigation and login actions with synthetic fixtures. Keep public handoff disabled until transport, authorization, portal policy and deployment checks pass.
+Continue TASK-023 with synthetic login and challenge failure tests. Verify keyboard access, safe retry and manual fallback without reading fields or submitting an application. Keep public handoff disabled.
