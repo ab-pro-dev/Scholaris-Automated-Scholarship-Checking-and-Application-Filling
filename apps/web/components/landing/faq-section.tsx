@@ -7,32 +7,32 @@ const FAQS = [
   {
     id: 'ai-autofill',
     q: 'How does Scholaris automatically fill out scholarship applications?',
-    a: 'Once a scholarship URL passes verification, Scholaris inspects the portal form, extracts required fields and essay prompts, matches them against your applicant profile and OCR-parsed transcripts, drafts editable responses, and pre-fills the form before pausing for your review.',
+    a: 'For supported forms, Scholaris matches questions to your profile and documents and suggests answers. You review and edit the draft before deciding whether to submit.',
   },
   {
     id: 'no-login-check',
     q: 'Do I need an account just to check if a scholarship link is real or fake?',
-    a: 'No. Paste any scholarship URL into the verification bar above to check domain credibility, HTTPS status, SSRF safety, and upfront-fee warning phrases without signing in. You only need an account to save scholarships, auto-fill forms from your profile, and sign applications.',
+    a: 'No. Paste a public scholarship link to check the website and look for warning signs. You only need an account to save your work or prepare an application.',
   },
   {
     id: 'mandatory-consent',
     q: 'Does Scholaris ever submit an application without my permission?',
-    a: 'Never. Automations map and pre-fill verified form fields, then pause before any final submission button. Submitting requires you to inspect every field and portal snapshot on the Review page and sign explicit digital consent.',
+    a: 'No. You review the answers and give explicit approval before submission. Checking a link or opening a draft never submits it.',
   },
   {
     id: 'scam-blocking',
     q: 'What happens if Scholaris flags a scholarship as SUSPICIOUS?',
-    a: 'Urls exhibiting upfront fee prompts, private-network SSRF targets, or credential-harvesting patterns are locked from browser auto-fill and application creation so your documents and identity stay protected.',
+    a: 'Scholaris blocks application creation and form filling. Contact the institution through its official website before sharing documents or paying a fee.',
   },
   {
     id: 'source-provenance',
-    q: 'How do I know AI essay drafts do not invent qualifications?',
-    a: 'Every mapped value and draft is visibly tagged with its exact source—PROFILE, DOCUMENT (OCR), USER_INPUT, or editable AI_DRAFT. Unconfirmed facts always surface in a Missing Information queue for your input.',
+    q: 'How do I check the answers in a draft?',
+    a: 'Check the source shown beside each answer. You can edit AI suggestions, correct mistakes and fill in missing information before you approve a draft.',
   },
   {
     id: 'privacy-vault',
-    q: 'How are transcripts, PDFs, and passport details isolated?',
-    a: 'Uploaded PDFs and images reside in tenant-isolated S3 storage accessed through expiring pre-signed URLs. Passport numbers are stored encrypted and explicitly excluded from AI prompts, and Scholaris never stores external portal passwords.',
+    q: 'How are my documents protected?',
+    a: 'Your files are private to your account. Document links expire, and passport numbers are excluded from AI prompts. Keep external portal passwords private.',
   },
 ];
 
@@ -65,7 +65,7 @@ export function FaqSection() {
         backgroundColor: 'var(--bg-subtle)',
         borderColor: 'var(--border)',
       }}
-      className="scroll-mt-16 border-t py-16 sm:py-20"
+      className="scroll-mt-20 border-t py-16 sm:py-20"
     >
       <div className="max-w-3xl mx-auto px-4 sm:px-6 space-y-8">
         <div className="space-y-2 text-center">
@@ -73,7 +73,7 @@ export function FaqSection() {
             Frequently asked questions
           </h2>
           <p className="text-sm sm:text-base text-[var(--ink-muted)]">
-            Clear rules covering AI form auto-filling, public link verification, vault privacy, and consent.
+            What happens to your information, from the first check to the final review.
           </p>
         </div>
 
@@ -87,7 +87,7 @@ export function FaqSection() {
           {FAQS.map((item) => {
             const isOpen = openId === item.id;
             return (
-              <div key={item.id} id={`faq-${item.id}`}>
+              <div key={item.id} id={`faq-${item.id}`} className="scroll-mt-20">
                 <h3>
                   <button
                     type="button"

@@ -1,250 +1,161 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import { useContext, useEffect, useState } from 'react';
 import Link from 'next/link';
-import {
-  ArrowRight,
-  CheckCircle2,
-  FileText,
-  Lock,
-  SearchCheck,
-  UserCircle2,
-} from 'lucide-react';
-import {
-  DashboardApplicationItem,
-  fetchApplications,
-  fetchMe,
-  getStoredUser,
-  StoredAuthUser,
-} from '@/lib/auth-client';
+import { ArrowRight, ArrowUpRight, FolderOpen, UserRound } from 'lucide-react';
+import { DashboardAccount } from '@/components/dashboard-account';
+import { fetchApplications, type DashboardApplicationItem } from '@/lib/auth-client';
+import { applicationAction, nextApplication, statusLabel } from '@/lib/dashboard-actions';
+
+function OrbitStar() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 210 200" className="absolute bottom-0 right-0 hidden w-[28%] sm:block">
+      <g transform="translate(115 113) rotate(-25)" stroke="var(--ring)" opacity=".6" fill="none">
+        {Array.from({ length: 10 }, (_, i) => <ellipse key={i} rx={38 + i * 12} ry={14 + i * 6} />)}
+      </g>
+      <path d="M111 49Q116 101 165 108Q116 114 111 168Q105 114 56 108Q105 101 111 49" fill="var(--accent)" />
+      <path d="M167 26Q169 43 184 44Q169 46 167 62Q165 46 150 44Q165 43 167 26" fill="currentColor" />
+    </svg>
+  );
+}
+
+const reviewPath = (item: DashboardApplicationItem) => `/applications/${item.id}/review`;
+
+function NextStep({ items }: { items: DashboardApplicationItem[] }) {
+  const item = nextApplication(items);
+  const action = item && applicationAction(item);
+  const empty = !items.length;
+  const submitted = items.every(entry => entry.status === 'SUBMITTED');
+  return (
+    <section className="relative isolate overflow-hidden rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-6 sm:p-8">
+      <OrbitStar />
+      <div className="relative sm:w-[73%]">
+        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight">
+          {item ? item.scholarship?.title || 'Your application' : empty ? 'Start with a scholarship link' : submitted ? 'Applications submitted' : 'Application updates'}
+        </h2>
+        <p className="mt-3 leading-relaxed text-[var(--ink-2)]">
+          {action?.description ?? (empty
+            ? 'Check a public scholarship link for warning signs before you share any personal details.'
+            : 'Open your application list to check the latest status of each scholarship.')}
+        </p>
+        <Link href={item ? reviewPath(item) : empty ? '/#verify' : '/applications'} prefetch={false}
+          className="mt-6 inline-flex min-h-12 items-center gap-3 rounded-lg bg-[var(--accent)] px-5 font-bold text-[var(--on-accent)] hover:bg-[var(--accent-hover)]">
+          {action?.button ?? (empty ? 'Check a link' : 'View applications')}
+          <ArrowRight size={18} aria-hidden="true" />
+        </Link>
+      </div>
+    </section>
+  );
+}
+
+function RecentApplications({ items }: { items: DashboardApplicationItem[] }) {
+  return (
+    <section className="mt-9">
+      <div className="flex items-center justify-between gap-3 pb-3">
+        <h2 className="text-2xl font-bold tracking-tight">Applications</h2>
+        <Link href="/applications" className="inline-flex min-h-11 items-center text-sm font-bold text-[var(--accent-ink)] hover:underline">View all ({items.length})</Link>
+      </div>
+      <ul>
+        {items.slice(0, 5).map(item => {
+          const percent = item.completionPercentage;
+          const blocked = item.scholarship?.verificationStatus === 'SUSPICIOUS';
+          return (
+            <li key={item.id} className="border-t border-[var(--border)]">
+              <Link href={reviewPath(item)} prefetch={false}
+                className="group flex items-center justify-between gap-3 py-5">
+                <div className="min-w-0">
+                  <h3 className="font-bold group-hover:underline">{item.scholarship?.title || 'Scholarship application'}</h3>
+                  <p className="mt-1 text-sm text-[var(--ink-muted)]">
+                    {item.scholarship?.providerName || item.scholarship?.provider}
+                  </p>
+                  <p className="mt-1 text-sm text-[var(--ink-2)]">{statusLabel(item)}</p>
+                </div>
+                <div className="flex shrink-0 items-center gap-2 sm:gap-4">
+                  {!blocked && typeof percent === 'number' && percent > 0 && percent <= 100 &&
+                    !['SUBMITTED', 'SUBMITTING', 'SUBMISSION_FAILED'].includes(item.status) && (
+                    <div className="w-20 sm:w-24 text-right">
+                      <span className="text-xs tabular-nums text-[var(--ink-2)]">{percent}% matched</span>
+                      <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-[var(--border)]">
+                        <div className="h-full bg-[var(--accent-ink)]" style={{ width: `${percent}%` }} />
+                      </div>
+                    </div>
+                  )}
+                  <ArrowRight size={18} className="text-[var(--accent-ink)]" aria-hidden="true" />
+                </div>
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
 
 export default function DashboardPage() {
-  const [authData, setAuthData] = useState<StoredAuthUser | null>(null);
-  const [applications, setApplications] = useState<DashboardApplicationItem[]>([]);
-  const [isLoadingApps, setIsLoadingApps] = useState(true);
-  const [appsError, setAppsError] = useState('');
+  const account = useContext(DashboardAccount);
+  const [items, setItems] = useState<DashboardApplicationItem[] | null>(null);
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
-    const cached = getStoredUser();
-    if (cached) {
-      setAuthData(cached);
-    }
+    let active = true;
+    fetchApplications().then(result => {
+      if (!Array.isArray(result)) throw new Error('Invalid application list');
+      if (active) setItems(result);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [attempt]);
 
-    fetchMe()
-      .then((me) => setAuthData(me))
-      .catch(() => {
-        // layout handles unauthorized redirect
-      });
-
-    fetchApplications()
-      .then((items) => {
-        setApplications(Array.isArray(items) ? items : []);
-        setAppsError('');
-      })
-      .catch((err) => {
-        if (err instanceof Error && err.message !== 'UNAUTHORIZED') {
-          setAppsError(err.message);
-        }
-      })
-      .finally(() => setIsLoadingApps(false));
-  }, []);
-
-  const firstName = authData?.profile?.firstName || 'Applicant';
-  const profileComplete =
-    Boolean(authData?.profile?.nationality) &&
-    authData?.profile?.nationality !== 'Unknown';
-  const awaitingApprovalCount = applications.filter(
-    (app) => app.status === 'AWAITING_APPROVAL'
-  ).length;
-
+  const name = account?.profile?.firstName?.trim();
+  const attention = items?.filter(item => applicationAction(item)).length;
+  const nationality = account?.profile?.nationality;
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-[var(--border)]">
-        <div className="space-y-1.5">
-          <p className="font-mono text-xs font-semibold uppercase tracking-widest text-[var(--accent-ink)]">
-            Applicant Workspace
-          </p>
-          <h1 className="font-serif text-3xl sm:text-4xl font-bold tracking-tight text-[var(--ink)]">
-            Welcome back, {firstName}
+    <div className="[overflow-wrap:anywhere]">
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-.04em]">
+            Welcome back{name && `, ${name}`}.
           </h1>
-          <p className="text-sm text-[var(--ink-2)] max-w-2xl">
-            Manage your reusable academic vault, inspect verified scholarship portals, and review AI-filled drafts before signing consent.
-          </p>
+          {!!attention && <p className="mt-3 text-lg text-[var(--ink-2)]">
+            {attention === 1 ? 'One application needs your attention.' : `${attention} applications need your attention.`}
+          </p>}
         </div>
-
-        <Link
-          href="/#verify"
-          style={{
-            backgroundColor: 'var(--primary)',
-            color: 'var(--on-primary)',
-          }}
-          className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-md text-sm font-bold shrink-0 hover:opacity-90 transition-opacity"
-        >
-          <SearchCheck className="w-4 h-4" aria-hidden="true" />
-          Verify Scholarship URL
-        </Link>
+        {!!items?.length && <Link href="/#verify" className="inline-flex min-h-12 items-center gap-3 rounded-lg bg-[var(--primary)] px-5 font-bold text-[var(--on-primary)] hover:bg-[var(--primary-hover)]">
+          Check a link <ArrowUpRight size={18} aria-hidden="true" />
+        </Link>}
       </div>
-
-      {/* 3-Column Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <article
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-          }}
-          className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-5 space-y-2"
-        >
-          <div className="flex items-center justify-between text-xs font-mono text-[var(--ink-muted)]">
-            <span>APPLICATIONS</span>
-            <FileText className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
-          </div>
-          <p className="font-serif text-3xl font-bold text-[var(--ink)] tabular-nums">
-            {isLoadingApps ? '—' : applications.length}
-          </p>
-          <p className="text-xs text-[var(--ink-2)]">
-            {awaitingApprovalCount > 0
-              ? `${awaitingApprovalCount} awaiting your approval signature`
-              : 'No applications waiting for sign-off'}
-          </p>
-        </article>
-
-        <Link
-          href="/profile"
-          prefetch={false}
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-          }}
-          className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-5 space-y-2 block hover:border-[var(--ink)] transition-colors"
-        >
-          <div className="flex items-center justify-between text-xs font-mono text-[var(--ink-muted)]">
-            <span>PROFILE VAULT</span>
-            <UserCircle2 className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
-          </div>
-          <p className="font-serif text-xl font-bold text-[var(--ink)] flex items-center gap-2">
-            {profileComplete ? (
-              <>
-                <CheckCircle2 className="w-5 h-5 text-emerald-600" aria-hidden="true" />
-                Ready for Auto-Fill
-              </>
-            ) : (
-              'Setup Needed'
-            )}
-          </p>
-          <p className="text-xs text-[var(--ink-2)]">
-            {profileComplete
-              ? 'Nationality and core applicant identity recorded.'
-              : 'Complete your nationality, GPA, and transcripts to enable AI auto-fill.'}
-          </p>
-        </Link>
-
-        <article
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-          }}
-          className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-5 space-y-2"
-        >
-          <div className="flex items-center justify-between text-xs font-mono text-[var(--ink-muted)]">
-            <span>CONSENT LOCK</span>
-            <Lock className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
-          </div>
-          <p className="font-serif text-xl font-bold text-[var(--ink)]">
-            Human Sign-Off Active
-          </p>
-          <p className="text-xs text-[var(--ink-2)]">
-            AI drafts and fills forms, then pauses cleanly until you explicitly authorize submission.
-          </p>
-        </article>
-      </div>
-
-      {/* Applications List */}
-      <section
-        style={{
-          backgroundColor: 'var(--surface)',
-          borderColor: 'var(--border)',
-        }}
-        className="rounded-lg border overflow-hidden"
-      >
-        <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between gap-4">
-          <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
-            Recent Applications
-          </h2>
-          <Link
-            href="/applications"
-            prefetch={false}
-            className="text-xs font-mono font-semibold text-[var(--accent-ink)] hover:underline inline-flex items-center gap-1"
-          >
-            View all
-            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-          </Link>
-        </div>
-
-        {appsError ? (
-          <div className="p-6 text-sm text-red-700 dark:text-red-300">
-            {appsError}
-          </div>
-        ) : isLoadingApps ? (
-          <div className="p-6 text-sm font-mono text-[var(--ink-muted)]">
-            Loading applications…
-          </div>
-        ) : applications.length === 0 ? (
-          <div className="p-8 text-center space-y-3">
-            <p className="font-serif text-lg font-bold text-[var(--ink)]">
-              No scholarship applications started yet
-            </p>
-            <p className="text-sm text-[var(--ink-2)] max-w-md mx-auto">
-              Verify a scholarship URL first, then start an automated application draft matched to your profile.
-            </p>
-            <div className="pt-1">
-              <Link
-                href="/#verify"
-                style={{
-                  borderColor: 'var(--border)',
-                  color: 'var(--ink)',
-                }}
-                className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-md border text-xs font-bold hover:border-[var(--ink)] transition-colors"
-              >
-                Inspect a Scholarship Link
-                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </Link>
+      <div className="grid gap-10 lg:grid-cols-[minmax(0,2.1fr)_minmax(15rem,1fr)] lg:gap-[5%]">
+        <div className="min-w-0">
+          {failed ? (
+            <div role="alert">
+              <p>We couldn’t load your applications. Check your connection and try again.</p>
+              <button type="button" className="orbit-link" onClick={() => { setFailed(false); setAttempt(n => n + 1); }}>Try again</button>
             </div>
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {applications.slice(0, 5).map((app) => (
-              <div
-                key={app.id}
-                className="px-6 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-              >
-                <div className="space-y-0.5">
-                  <p className="font-serif text-base font-bold text-[var(--ink)]">
-                    {app.scholarship?.title || 'Scholarship Application'}
-                  </p>
-                  <p className="text-xs font-mono text-[var(--ink-muted)]">
-                    {app.scholarship?.provider || 'External Portal'} · Status: {app.status}
-                  </p>
-                </div>
-                <div className="flex items-center gap-3">
-                  {typeof app.completionPercentage === 'number' && (
-                    <span className="text-xs font-mono font-semibold text-[var(--ink-2)] tabular-nums">
-                      {app.completionPercentage}% ready
-                    </span>
-                  )}
-                  <Link
-                    href={`/applications/${app.id}/review`}
-                    prefetch={false}
-                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] transition-colors"
-                  >
-                    Open
-                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </Link>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+          ) : items ? (
+            <>
+              <NextStep items={items} />
+              {!!items.length && <RecentApplications items={items} />}
+            </>
+          ) : <p role="status">Loading applications…</p>}
+        </div>
+        <aside aria-label="Application resources" className="space-y-9 border-t border-[var(--border)] pt-8 lg:border-l lg:border-t-0 lg:pl-[10%] lg:pt-1">
+          <section>
+            <h2 className="flex items-center gap-3 text-xl font-bold"><UserRound size={21} aria-hidden="true" />Student profile</h2>
+            <p className="mt-3 leading-relaxed text-[var(--ink-2)]">{!nationality || nationality === 'Unknown'
+              ? 'Add your nationality and education details to help assess eligibility.'
+              : 'Keep your education and contact details up to date for your next draft.'}</p>
+            <Link className="orbit-link" href="/profile">Edit profile <ArrowRight size={16} aria-hidden="true" /></Link>
+          </section>
+          <section>
+            <h2 className="flex items-center gap-3 text-xl font-bold"><FolderOpen size={21} aria-hidden="true" />Documents</h2>
+            <p className="mt-3 leading-relaxed text-[var(--ink-2)]">Keep your transcript and supporting files together for future applications.</p>
+            <Link className="orbit-link" href="/documents">View documents <ArrowRight size={16} aria-hidden="true" /></Link>
+          </section>
+          <p className="border-t border-[var(--border)] pt-6 text-sm leading-relaxed text-[var(--ink-muted)]">
+            Opening a draft never submits it. Submission requires your explicit approval.
+          </p>
+        </aside>
+      </div>
     </div>
   );
 }

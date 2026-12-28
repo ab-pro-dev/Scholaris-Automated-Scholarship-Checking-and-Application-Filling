@@ -1,16 +1,17 @@
-# DESIGN.md — Scholaris Active Frontend Design System
+# Scholaris · Orbit
 
-**Source:** UI/UX Pro Max (`Academic Journal / Scholarly Publishing` palette + `Minimalism & Swiss Style` + `Academic/Research` typography + `Micro-Credentials/Verification` authority patterns), persisted in [design-system/scholaris/MASTER.md](file:///home/abpro/Documents/Scholaris/design-system/scholaris/MASTER.md).
+The selected frontend direction is **B · Orbit**. See the [design system and rollout](docs/DESIGN_SYSTEM.md) for the status of individual screens. The offline concepts use fictional student records.
 
-## 1. Typography
-- **Editorial Headings:** `Crimson Pro` (`--font-serif`)
-- **Accessible UI & Body:** `Atkinson Hyperlegible` (`--font-sans`)
-- **Technical Monospace:** `JetBrains Mono` (`--font-mono`) for URL hosts, domain tiers (`ACADEMIC`, `GOVERNMENT`, `OFFICIAL_ORG`, `GENERAL`), and safety gate labels
+## Identity and typography
 
-## 2. Theme Tokens (Light First + Dark Archive Toggle)
-- **Light Mode (Default):** Canvas `#F8FAFC`, Subtle `#F1F5F9`, Surface `#FFFFFF`, Hairline Borders `#CBD5E1`, Deep Ink `#0F172A`, Scholarly Navy Primary `#1E3A5F` (`#FFFFFF`), Citation Gold Accent `#B45309` (`#FFFFFF`).
-- **Dark Mode (`html.dark`):** Canvas `#0B121E`, Subtle `#111A2B`, Surface `#152136`, Hairline Borders `rgba(148, 163, 184, 0.25)`, Ink `#F8FAFC`, Gold Primary `#F59E0B` (`#090F1A`).
-- **Verdict Semantics:** `VERIFIED` (`#047857`), `UNCERTAIN` (`#B45309`), `SUSPICIOUS` (`#B91C1C` — blocks applying).
+Use the [shared wordmark and open-book illustration](apps/web/components/orbit.tsx). The wordmark uses Georgia with a serif fallback. Interface copy and headings use Helvetica Neue, Arial and system sans-serif fallbacks. Reserve system monospace for hostnames, identifiers and technical details. The web build needs no external font downloads.
 
-## 3. Public Hero Checker Architecture
-- Clean centered **Scholarship Portal URL** input (`#hero-scholarship-url`) + clipboard **Paste** + **Verify Link** calling `POST /api/v1/scholarships/check-public` without requiring sign-in, with zero fake showcase preset clutter.
+## Theme
+
+Use [the shared tokens](apps/web/app/globals.css). Orbit defaults to deep navy (#12243E), with lighter navy surfaces (#1B3354), warm white text (#FFF8EF) and peach actions (#FFB47E) with navy text. In light mode use dark accent text (#A03F12). Honor the saved light or dark selection on every route.
+
+## Public checker
+
+Keep the public link field, Paste and Verify Link controls together. The illustration sits alongside the checker on desktop and below it on mobile. Replace the illustration with the report when a result arrives. Preserve anonymous access through POST /api/v1/scholarships/check-public and the input identifier hero-scholarship-url.
+
+Label verified, uncertain and suspicious outcomes with text and icons. Preserve application blocking for suspicious links. Do not imply that a domain check guarantees an award or that a draft authorizes submission.

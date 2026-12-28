@@ -9,7 +9,7 @@
     "start": "next start",
     "lint": "next lint",
     "check-types": "tsc --noEmit",
-    "test": "pnpm --filter @scholaris/api exec tsx --tsconfig ../web/tsconfig.json --test ../web/test/auth-retry.test.ts ../web/test/tab-coordination.test.ts"
+    "test": "pnpm --filter @scholaris/api exec tsx --tsconfig ../web/tsconfig.json --test ../web/test/auth-retry.test.ts ../web/test/tab-coordination.test.ts ../web/test/dashboard-actions.test.ts"
   },
   "dependencies": {
     "@scholaris/shared": "workspace:*",

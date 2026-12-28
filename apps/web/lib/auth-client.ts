@@ -298,6 +298,7 @@ export interface DashboardApplicationItem {
   scholarship?: {
     id: string;
     title: string;
+    providerName?: string | null;
     provider?: string | null;
     deadline?: string | null;
     verificationStatus?: string | null;

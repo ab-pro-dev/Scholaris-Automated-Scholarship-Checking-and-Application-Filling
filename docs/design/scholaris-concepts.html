@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action 'none'">
+<title>Scholaris · Design study</title>
+<style>
+*{box-sizing:border-box}body{margin:0;font:16px/1.5 "Helvetica Neue",Arial,sans-serif;background:var(--paper);color:var(--ink);--paper:#fbf8ef;--ink:#123f35;--tone:#b94726;--accent:#ffb569;--line:#d8d9c8;--panel:#ebf0e2;--font:Georgia,"Times New Roman",serif}
+body[data-design=orbit]{--paper:#12243e;--ink:#fff8ef;--tone:#ffb47e;--accent:#f5ae79;--line:#435471;--panel:#1b3354;--font:"Helvetica Neue",Arial,sans-serif}
+body[data-design=proof]{--paper:#fff;--ink:#161f27;--tone:#2152be;--accent:#dafa82;--line:#cdd3d9;--panel:#eff3f7;--font:"Helvetica Neue",Arial,sans-serif}
+button,select{font:inherit;color:inherit;background:none;cursor:pointer;border:0;padding:10px 15px;font-weight:600;min-height:44px;border-radius:8px}
+button:hover{filter:brightness(.91);text-decoration:underline;text-underline-offset:4px}
+:focus-visible{outline:3px solid var(--tone);outline-offset:3px}
+aside{color:white;background:#22272b;padding:8px 4%;display:flex;align-items:center;justify-content:center;gap:14px;font-size:14px;flex-wrap:wrap}
+aside button,select{padding:6px 12px}select{background:#383e42;color:white;border:1px solid #727b82}
+aside button[aria-pressed=true]{background:white;color:#1e292c}aside small{font-size:13px;color:#d0d8db}
+header,section{max-width:1480px;margin:auto;padding-inline:6%}
+header,nav,.brand,.row,.line,.field,.top{display:flex;align-items:center}
+header,.row,.line,.top{justify-content:space-between}
+header{padding-block:23px;border-bottom:1px solid var(--line);font-size:15px}
+.brand{font: bold 31px Georgia,serif;letter-spacing:-1.2px;gap:10px}
+.brand svg{width:39px;fill:currentColor}nav{gap:15px}
+.primary{background:var(--ink);color:var(--paper);padding:13px 22px;white-space:nowrap}
+.hero{display:grid;grid-template-columns:53% 47%;align-items:center;min-height:clamp(530px,44vw,690px);padding-block:55px;position:relative}
+h1,h2,h3,p{margin:0}h1,h2{font-family:var(--font);font-weight:500;letter-spacing:-.04em;line-height:1.02;text-wrap:balance}
+h1{font-size:clamp(55px,5.6vw,88px)}em{color:var(--tone)}p{max-width:49ch;line-height:1.62}
+.intro{font-size:clamp(17px,1.37vw,20px);margin:24px 0 30px;max-width:44ch}
+.art{width:111%;margin-left:0;display:block}
+.field{border:1px solid #a3afa4;background:white;color:#19372e;border-radius:12px;padding:7px;max-width:590px;gap:8px;box-shadow:0 6px 16px #25351d0b}
+.field svg{margin-left:10px;flex:none}input{border:0;color:inherit;background:white;font:inherit;min-width:0;flex:1;padding:10px 0}
+input::placeholder{color:#56675f}.field button{background:#174b3d;color:white}
+.note{font-size:14px;margin-top:13px}.under{border-top:1px solid var(--line);padding-block:38px 70px;display:flex;align-items:baseline;gap:7%}
+h2{font-size:clamp(28px,3vw,46px)}.under p{max-width:54ch}.hero div:first-child{z-index:1}
+[data-design=orbit] h1,[data-design=proof] h1{font-weight:700}
+[data-design=orbit] .field button{color:#182944;background:var(--accent)}
+[data-design=orbit] .hero{grid-template-columns:57% 43%}
+[data-design=orbit] em,[data-design=proof] em{font-style:normal}
+[data-design=proof] .field button{background:var(--tone)}
+[data-design=proof] .hero{display:block;text-align:center;min-height:0;padding-block:72px 48px}
+[data-design=proof] .note,[data-design=proof] .intro,[data-design=proof] .field{margin-inline:auto}
+[data-design=proof] .primary{border-radius:3px}
+.sample{background:var(--panel);padding:25px 30px;text-align:left;max-width:820px;margin:38px auto 0;border-left:5px solid var(--tone)}
+.sample b{display:block;font-size:19px;margin:9px 0}.sample p{max-width:65ch}
+.workspace{padding-block:48px 70px}.workspace h1{font-size:clamp(44px,4.5vw,66px)}
+.workspace h2{font-size:34px}.workspace h3{font-size:20px}
+.top{margin-bottom:34px}.top p{margin-top:12px}
+.layout{display:grid;grid-template-columns:minmax(0,2.1fr) minmax(245px,1fr);gap:5%}
+.next{padding:30px 32px;position:relative;overflow:hidden;background:var(--ink);color:var(--paper);border-radius:16px;margin-bottom:40px}
+.next p{max-width:72%;margin:14px 0 25px}.next button{background:var(--accent);color:#192e28;padding:12px 20px}
+.next svg{position:absolute;width:27%;right:0;bottom:0}
+.row{padding:19px 0;border-top:1px solid var(--line);gap:15px}.row b{display:block}.row button{padding:6px 0;color:var(--tone)}
+.row small,.side p{font-size:15px}.side{border-left:1px solid var(--line);padding-left:10%}
+.side p{margin:12px 0 22px}.side button{border:1px solid currentColor;margin-bottom:36px}.side h3{margin-top:8px}
+.line{margin-bottom:14px}.line button{color:var(--tone);padding:0}
+dialog{background:var(--paper);border:1px solid var(--line);color:inherit;padding:32px;max-width:min(92vw,480px);border-radius:14px}dialog::backdrop{background:#101c26a8}dialog p{margin:20px 0}
+@media(max-width:960px){.hero,[data-design=orbit] .hero{grid-template-columns:58% 42%}h1{font-size:5.7vw}nav{gap:2px}.art{width:110%}.field button{padding:12px}.layout{gap:3%}.next p{max-width:100%}.next svg{width:20%}.brand{font-size:26px}header button{padding:8px}.under{display:block}.under p{margin-top:15px}}
+@media(max-width:760px){aside{gap:4px;padding:6px;font-size:13px}aside small{display:block;flex-basis:100%;text-align:center;font-size:12px}header nav{display:none}.aux{font-size:14px;padding-inline:6px}aside button,select{padding:6px 8px}header{padding-block:13px}.brand{font-size:24px;gap:6px}.brand svg{width:30px}header .primary{padding:9px 12px;font-size:14px}.hero,[data-design=orbit] .hero,[data-design=proof] .hero{display:block;padding-block:38px 20px;min-height:0}
+h1{font-size:clamp(40px,9.9vw,63px)}.intro{font-size:17px;margin:18px 0 24px}.art{max-width:440px;width:100%;margin:18px auto 0}.field{padding:5px;gap:4px}.field svg{display:none}.field input{padding-left:7px;font-size:16px}.field button{font-size:14px}.note{font-size:13px}
+.layout,.top{display:block}.top .primary{margin-top:15px}.side{border:0;padding:20px 0}.workspace{padding-block:30px}.workspace h2{font-size:28px}.next{padding:23px}.next svg{display:none}.row{font-size:15px}.row button{white-space:nowrap}.sample{padding:16px}.line button{font-size:14px}.under{padding-top:24px}}
+@media(max-width:365px){header{padding-inline:4%}.brand{font-size:21px;gap:4px}.brand svg{width:24px}header .primary{padding-inline:8px}.field button{padding-inline:9px}.field input{font-size:14px}.row{gap:8px}}
+[data-design=proof] .next{background:var(--panel);color:var(--ink);border-radius:0;border-left:5px solid var(--tone)}
+[data-design=proof] .next svg{display:none}
+[data-design=proof] .next p{max-width:49ch}
+[data-design=orbit] .next{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+[data-design=orbit] .next h2,[data-design=proof] .next h2{font-weight:700}
+</style>
+<aside aria-label="Concept controls"><small>Design study · Sample data</small><select aria-label="Visual direction" id="design"><option value="campus">A · Campus</option><option value="orbit">B · Orbit</option><option value="proof">C · Proof</option></select><div><button id="home">Landing page</button><button id="desk">Dashboard</button></div></aside>
+<main></main>
+<dialog><h2></h2><p></p><button class="primary" onclick="this.parentNode.close()">Back to preview</button></dialog>
+<script>
+const $=s=>document.querySelector(s), repeat=(n,f)=>Array.from({length:n},(_,i)=>f(i)).join('');
+const mark='<div class="brand"><svg viewBox="0 0 40 40" aria-hidden="true"><path d="M1 11 18 19V35L1 27ZM39 11 22 19V35L39 27Z"/><path d="M20 0Q21 9 29 10Q21 11 20 17Q19 11 11 10Q19 9 20 0" fill="var(--tone)"/></svg>Scholaris</div>';
+const trees=(x,y,n,h,c)=>repeat(n,i=>`<path transform="translate(${x+i*21} ${y}) scale(${.55+.45*Math.abs(Math.sin(i*5+3))})" d="M0 0 Q-20 -3 -3 -${h} Q0 -${h+22} 3 -${h} Q21 0 0 0" fill="${c}"/>`);
+const windows=(x,y,n)=>repeat(n,i=>`<path d="M${x+i*23} ${y}v-28a6 6 0 0 1 12 0v28" fill="#23554a"/>`);
+const campus=`<svg class="art" viewBox="0 0 620 540" role="img" aria-label="A winding path through wooded hills to a sunlit university">
+<defs><clipPath id="arch"><path d="M51 470V265a252 252 0 0 1 504 0v205Z"/></clipPath>
+<filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".65" numOctaves="3" stitchTiles="stitch"/></filter></defs>
+<g clip-path="url(#arch)"><path fill="#f7e6c5" d="M0 0h620v510H0z"/><circle cx="372" cy="166" r="103" fill="#fcac53"/>
+<path fill="#fff8df" d="M0 177h146q24-36 48-5h54q8 0 19 7H0M420 117h57q17-30 43-8h80v11H420"/>
+<path fill="#e6ae73" d="m0 278 114-86 45 18 43-29 64 51 46-16 60 35 105-78 19 9 42-36 82 58v266H0"/>
+<path fill="#b3b988" d="M0 195 74 231 99 218 202 269 256 237 335 298 488 228 619 191V475H0"/>
+<path fill="#658e72" d="M0 244Q60 215 240 322Q418 286 620 189V475H0"/>
+${trees(58,353,25,78,'#437961')}
+<path fill="#d58d59" d="M156 279h325v86H156z"/><path fill="#fff1cb" d="M156 285h325v59H156z"/>
+<path fill="#a84529" d="m142 286 34-33h286l30 33z"/>${windows(169,336,13)}
+<path fill="#fbdeb0" d="M263 199h103v146H263z"/><path fill="#cc784a" d="M342 202h24v140h-24z"/>
+<path fill="#185048" d="M253 206q3-42 58-60l3-24 3 24q53 18 58 60Z"/><path fill="#377567" d="M264 206q4-37 47-60-22 23-21 60z"/>
+<path fill="#fff3d1" d="M255 206h118v8H255z"/>${windows(272,254,4)}
+<path fill="#fef0d0" d="m212 285 102-56 102 56v8H212z"/><path fill="#ad522d" d="M225 281 314 235 403 281Z"/><path fill="#f5c894" d="M240 278 314 241 388 278Z"/>
+<circle cx="314" cy="262" r="10" fill="#255149"/><path fill="#224c43" d="M231 293h166v53H231z"/>
+${repeat(7,i=>`<path fill="#fff2ce" d="M${224+28*i} 291h18v6h-3v44h3v5h-18v-5h3v-44h-3Z"/>`)}
+<path stroke="#f5d299" stroke-width="6" d="M214 349h199m-203 8h210m-220 8h225"/>
+<path fill="#6c8f58" d="M0 322Q156 323 307 363Q455 309 620 328v153H0Z"/>
+<path fill="#ffdf9d" d="M299 362q125 6 32 31t110 94H160q-28-40 116-76t23-49"/>
+<path fill="#37684a" d="M0 329Q138 350 264 395Q137 438 118 488H0M620 297Q466 380 357 399Q392 421 620 460"/>
+<path filter="url(#grain)" opacity=".16" d="M0 0h620v500H0z"/></g>
+${trees(71,406,4,194,'#184d3f')}${trees(474,387,5,152,'#1b503e')}
+<path fill="#123f35" d="M15 470q8-54 44-48 12-58 66-29 23-6 35 24 42-3 54 15-35 10-48 38ZM362 429q21-24 74-21 29-56 68-13 70-13 90 75H476Z"/>
+<g fill="none" stroke="#153f34" stroke-width="3.5" stroke-linecap="round"><path d="M157 124q14-4 24 7 6-14 20-15m-6-29q10 0 16 7 3-8 13-9m-95 66q9 0 15 5 3-7 12-8"/></g>
+<g transform="translate(407 48) rotate(-14)"><path fill="#fffdf1" stroke="#153f34" stroke-width="3" d="M0 40 146 0 46 72 26 109 20 59Z"/><path fill="#16493c" d="M20 59 146 0 40 69 26 109Z"/><path fill="#ef8044" d="m40 69 105-68-86 79Z"/></g>
+<path d="M398 114Q344 68 270 80T160 42" stroke="#594b3b" stroke-width="2" fill="none" stroke-dasharray="5 7"/>
+</svg>`;
+const star='<path d="M0-25Q2-3 25 0Q3 2 0 25Q-2 3-25 0Q-3-2 0-25" fill="currentColor"/>';
+const orbit=`<svg class="art" viewBox="0 0 580 500" role="img" aria-label="A star chart with an open book at its center">
+${repeat(48,i=>`<circle cx="${(i*131)%530+20}" cy="${(i*i*19)%471+10}" r="${.6+i%3*.45}" fill="#9bbad7"/>`)}
+<circle cx="288" cy="249" r="185" fill="#254676"/>
+<g transform="translate(288 249) rotate(-31)" stroke="#b6cee4" stroke-width="1" fill="none">
+${repeat(6,i=>`<ellipse rx="${202+i*19}" ry="${70+i*18}" opacity="${1-i*.13}"/>`)}
+<circle cx="212" r="10" fill="#ffb47e"/></g>
+<path d="M137 208q94-12 151 56 62-68 151-56l12 114q-92-3-163 62-81-64-164-62Z" fill="#fa9d64"/>
+<path d="M151 190q87-3 137 74 57-79 137-74l9 113q-86 6-146 70-68-64-146-70Z" fill="#e4eaf3"/>
+<path d="M177 166q74 21 111 98v108q-48-67-119-87Z" fill="#fff7e7"/><path d="M399 166q-74 21-111 98v108q48-67 119-87Z" fill="#b3cdef"/>
+<g color="#ffc28e" transform="translate(287 148) scale(2.5)">${star}</g><g transform="translate(467 85)">${star}</g><g transform="translate(130 357) scale(.65)">${star}</g>
+</svg>`;
+const directions={
+campus:['Can I trust this<br><em>scholarship link?</em>','Check the link for warning signs before you share your documents or start an application.',campus],
+orbit:['Your next step<br>starts with <em>trust.</em>','Found a scholarship? Check the source, spot possible scams and decide whether to apply.',orbit],
+proof:['Know what’s behind<br><em>the scholarship link.</em>','Check the source and see what needs a closer look before you apply.', '<div class="sample"><small>Example report &nbsp; / &nbsp; bursary.example</small><b>Needs review · Upfront fee requested</b><p>The page asks for payment before you can apply. Check the fee with the university through its official website before sending money.</p></div>']};
+const checker=`<div class="field"><svg aria-hidden="true" width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M10 13a5 5 0 0 0 7 0l4-4a5 5 0 0 0-7-7l-2 2M14 11a5 5 0 0 0-7 0l-4 4a5 5 0 0 0 7 7l2-2"/></svg><input aria-label="Scholarship link" placeholder="Paste a scholarship link" autocomplete="off"><button data-info="check">Check link →</button></div><p class="note">Free to check &nbsp; · &nbsp; No account required</p>`;
+const entries=[
+['Cedar Research Award','Ready for review','Review','review'],
+['Riverbend Fellowship','Complete verification on the portal','Open','portal'],
+['Juniper Study Grant','Draft in progress','Continue','draft']];
+const info={
+check:['Example result · Needs review','This preview does not check links. In the example, the portal requests an upfront fee. Confirm the fee with the provider before sharing any financial details.'],
+review:['Review your draft','Cedar Research Award · Check the answers and their sources. Opening a review will never submit your application.'],
+portal:['Continue on the portal','Riverbend Fellowship · Sign in directly on the provider’s website. Keep your password and verification codes private.'],
+draft:['Continue your draft','Juniper Study Grant · Review your saved answers and add any missing details before approval.'],
+profile:['Your profile','Update your academic history and contact information. You can review how each answer is used.'],
+documents:['Your documents','Manage your transcript and supporting files. This design study does not accept uploads.'],
+how:['How Scholaris works','Check a public scholarship link. Review the reasons behind its assessment. Sign in to prepare a draft and check each answer before deciding whether to submit.'],
+safety:['Your information','Use public links only. Keep passwords and personal invitation links private. Scholaris requires your explicit approval before submission.'],
+signup:['Create an account','The live registration flow would start here. This preview uses sample student data and does not collect personal details.']};
+let desk=false;
+function render(){
+ const d=$('#design').value;
+ document.body.dataset.design=d;
+ $('#home').setAttribute('aria-pressed',String(!desk));$('#desk').setAttribute('aria-pressed',String(desk));
+ const [title,description,art]=directions[d];
+ $('main').innerHTML=desk?`
+ <header>${mark}<nav><button data-list>Applications</button><button data-info="documents">Documents</button><button data-info="profile">Profile</button></nav><button data-info="profile">Hana M.</button></header>
+ <section class="workspace"><div class="top"><div><h1>Welcome back, Hana.</h1><p>One draft is ready for your review.</p></div><button class="primary" data-home>Check a link ↗</button></div>
+ <div class="layout"><div><article class="next"><h2>Cedar Research Award</h2><p>Check the answers in your draft. You’ll decide whether to submit after reviewing them.</p><button data-info="review">Review draft →</button>
+ <svg viewBox="0 0 190 175" aria-hidden="true"><g transform="translate(100 100) rotate(-23)" stroke="currentColor" opacity=".42" fill="none">${repeat(10,i=>`<ellipse rx="${40+i*10}" ry="${14+i*5}"/>`)}</g><g style="color:var(--accent)" transform="translate(96 92) scale(1.8)">${star}</g></svg>
+ </article><div class="line"><h2 id="list" tabindex="-1">Applications</h2><small>3 total</small></div>
+ ${entries.map(([name,status,cta,id])=>`<div class="row"><div><b>${name}</b><small>${status}</small></div><button data-info="${id}" aria-label="${cta} ${name}">${cta} →</button></div>`).join('')}</div>
+ <div class="side"><h3>Student profile</h3><p>Check that your education and contact details are up to date before starting a new draft.</p><button data-info="profile">Edit profile</button><h3>Documents</h3><p>Keep your transcript and supporting files together for your next application.</p><button data-info="documents">View documents</button></div></div></section>`:`
+ <header>${mark}<nav><button data-info="how">How it works</button><button data-info="safety">Privacy &amp; safety</button></nav><div><button class="aux" data-desk>Sign in</button> <button class="primary" data-info="signup">Get started →</button></div></header>
+ <section class="hero"><div><h1>${title}</h1><p class="intro">${description}</p>${checker}</div>${art}</section>
+ <section class="under"><h2>From link to application</h2><p>Review the source, prepare your answers and check each draft. Nothing is submitted without your approval.</p></section>`;
+}
+$('#design').onchange=render;
+document.addEventListener('click',e=>{
+ const b=e.target.closest('button');if(!b)return;
+ if(b.id==='home'||b.hasAttribute('data-home')||b.id==='desk'||b.hasAttribute('data-desk')){
+ desk=b.id==='desk'||b.hasAttribute('data-desk');render();window.scrollTo(0,0);
+ if(b.hasAttribute('data-home'))$('input').focus();
+ }
+ if(b.dataset.info){const [title,copy]=info[b.dataset.info];$('dialog h2').textContent=title;$('dialog p').textContent=copy;$('dialog').showModal()}
+ if(b.hasAttribute('data-list'))$('#list').focus();
+});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.matches('input')){e.preventDefault();$('[data-info=check]').click()}});
+render();
+</script></html>

@@ -2,7 +2,9 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ArrowRight, GraduationCap, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
+import { useTheme } from '@/components/use-theme';
+import { Wordmark } from '@/components/orbit';
+import { ArrowRight, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import {
   signOut,
   hasCookieSession,
@@ -13,30 +15,19 @@ import {
 } from '@/lib/auth-client';
 
 const NAV_LINKS = [
-  { href: '#verify', label: 'Link Verification' },
-  { href: '#workflow', label: 'Workflow' },
-  { href: '#safeguards', label: 'Safeguards' },
-  { href: '#faq', label: 'FAQ' },
+  { href: '/#verify', label: 'Check a link' },
+  { href: '/#workflow', label: 'How it works' },
+  { href: '/#safeguards', label: 'Safety' },
+  { href: '/#faq', label: 'FAQ' },
 ];
 
 export function LandingHeader() {
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const { isDark, toggleTheme } = useTheme();
   const [signedInEmail, setSignedInEmail] = useState<string | null>(null);
   const headerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('scholaris-theme');
-      const prefersDark =
-        saved === 'dark' ||
-        (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      document.documentElement.classList.toggle('dark', prefersDark);
-      setIsDark(prefersDark);
-    } catch {
-      // ignore storage access issues
-    }
-
     let active = true;
     const sync = () => {
       setSignedInEmail(getStoredAccessToken() ? getStoredUser()?.user.email ?? null : null);
@@ -76,16 +67,6 @@ export function LandingHeader() {
     };
   }, [mobileOpen]);
 
-  const toggleTheme = () => {
-    const next = !isDark;
-    setIsDark(next);
-    document.documentElement.classList.toggle('dark', next);
-    try {
-      localStorage.setItem('scholaris-theme', next ? 'dark' : 'light');
-    } catch {
-      // ignore
-    }
-  };
 
   return (
     <header
@@ -103,23 +84,12 @@ export function LandingHeader() {
         Skip to main content
       </a>
 
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="orbit-wrap h-[76px] flex items-center justify-between gap-4">
         <Link href="/" className="flex items-center gap-2.5 shrink-0 cursor-pointer">
-          <div
-            style={{
-              backgroundColor: 'var(--primary)',
-              color: 'var(--on-primary)',
-            }}
-            className="w-9 h-9 rounded-md flex items-center justify-center"
-          >
-            <GraduationCap className="w-5 h-5" aria-hidden="true" />
-          </div>
-          <span className="font-serif text-xl font-bold tracking-tight text-[var(--ink)]">
-            Scholaris
-          </span>
+          <Wordmark />
         </Link>
 
-        <nav className="hidden md:flex items-center gap-6" aria-label="Primary navigation">
+        <nav className="hidden lg:flex items-center gap-6" aria-label="Primary navigation">
           {NAV_LINKS.map((item) => (
             <a
               key={item.href}
@@ -184,7 +154,7 @@ export function LandingHeader() {
                 style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
                 className="hidden sm:inline-flex items-center justify-center min-h-[44px] px-4 rounded-md border text-sm font-bold hover:border-[var(--ink)] transition-colors duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                Sign In
+                Sign in
               </Link>
 
               <Link
@@ -196,7 +166,7 @@ export function LandingHeader() {
                 }}
                 className="hidden sm:inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-md text-sm font-bold hover:opacity-90 transition-opacity duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
               >
-                Create Account
+                Get started
                 <ArrowRight className="w-4 h-4" aria-hidden="true" />
               </Link>
             </>
@@ -206,7 +176,7 @@ export function LandingHeader() {
             type="button"
             onClick={() => setMobileOpen((prev) => !prev)}
             style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-            className="md:hidden w-11 h-11 rounded-md border inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            className="lg:hidden w-11 h-11 rounded-md border inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             aria-expanded={mobileOpen}
             aria-controls="mobile-drawer"
             aria-label={mobileOpen ? 'Close menu' : 'Open menu'}
@@ -227,7 +197,7 @@ export function LandingHeader() {
             backgroundColor: 'var(--surface)',
             borderColor: 'var(--border)',
           }}
-          className="md:hidden border-t px-4 pt-3 pb-5 space-y-2 shadow-lg"
+          className="lg:hidden border-t px-4 pt-3 pb-5 space-y-2 shadow-lg"
         >
           {NAV_LINKS.map((item) => (
             <a
@@ -274,7 +244,7 @@ export function LandingHeader() {
                   style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
                   className="min-h-[44px] flex items-center justify-center rounded-md border text-sm font-bold"
                 >
-                  Sign In
+                  Sign in
                 </Link>
                 <Link
                   href="/register"
@@ -286,7 +256,7 @@ export function LandingHeader() {
                   }}
                   className="min-h-[44px] flex items-center justify-center gap-2 rounded-md text-sm font-bold"
                 >
-                  Create Account
+                  Get started
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </Link>
               </>

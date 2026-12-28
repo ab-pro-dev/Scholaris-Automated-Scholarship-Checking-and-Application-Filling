@@ -271,9 +271,8 @@ function RegisterFormContent() {
 export default function RegisterPage() {
   return (
     <AuthShell
-      eyebrow="Create Application Vault"
-      title="Set up your AI scholarship profile once."
-      subtitle="Connect with Google or email to upload transcripts, match eligibility, and let Scholaris pre-fill verified applications."
+      title="One profile for your next applications."
+      subtitle="Keep your documents together and reuse your details. You decide what gets submitted."
     >
       <Suspense fallback={<div className="h-64" />}>
         <RegisterFormContent />

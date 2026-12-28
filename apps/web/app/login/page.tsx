@@ -211,9 +211,8 @@ function LoginFormContent() {
 export default function LoginPage() {
   return (
     <AuthShell
-      eyebrow="Applicant Sign-In"
-      title="Return to your verified scholarship applications."
-      subtitle="Sign in with Google or your email to manage transcripts, review AI-filled portal drafts, and authorize submissions."
+      title="Pick up where you left off."
+      subtitle="Return to your documents, saved applications and drafts awaiting review."
     >
       <Suspense fallback={<div className="h-64" />}>
         <LoginFormContent />

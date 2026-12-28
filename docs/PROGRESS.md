@@ -6,12 +6,31 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
+- **Current work** Orbit is the selected frontend direction. The shared identity, public entry screens and dashboard are implemented locally.
+- **Handoff pilot** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### Orbit · Student dashboard and navigation (2026-12-28)
+
+- Replaced summary cards with one status-based next action, recent applications, field matching progress and links to profile and documents. Used the API’s providerName field and reused the layout account to avoid a duplicate profile request. No submission or approval actions were added.
+- Production build, workspace type checks, 102 web tests and eight built-client browser tests passed. Used synthetic API responses to check mixed applications, retry after HTTP 503, empty guidance, theme switching and mobile navigation at 320, 390, 768, 1024 and 1360 pixels. The [dashboard previews](DESIGN_SYSTEM.md#orbit-frontend-redesign) contain fictional records.
+- The authenticated workspace now uses horizontal navigation on wide screens. Escape dismisses the mobile menu and restores focus.
+
+### Orbit · Shared identity and public checker (2026-12-28)
+
+- Implemented the selected B concept with local SVG artwork, system typography, a dark default and saved light mode. Updated shared navigation, public checker, sign-in and registration layout. Public checks and application approval retain their existing API contracts.
+- Production build passed without a font fixture. Workspace type checks, 98 web tests and eight built-client browser tests passed. Checked public screens at 320, 390, 640, 768, 1024 and 1360 CSS pixels, including theme persistence. Checked authenticated navigation on five routes at 320, 390 and 1360 pixels with synthetic API responses. Checked empty URL handling and suspicious-link blocking. No live OAuth or provider integration was tested.
+- The remaining rollout is tracked in [Orbit frontend redesign](TASKS.md#orbit-frontend-redesign).
+
+### Frontend redesign · Concept exploration (2026-12-28)
+
+- Prepared [Campus, Orbit and Proof](design/scholaris-concepts.html) as a self-contained interactive study. Each presents a public checker and a student dashboard with fictional records. No live integrations or production UI changes.
+- Checked both screens in all three directions in Chromium at 320, 360, 390, 768, 1024 and 1360 CSS pixels. Checked horizontal overflow, switching screens, opening example results and draft dialogs, and dismissing them with Escape.
+- Recorded tradeoffs and the proposed implementation order in [the design system](DESIGN_SYSTEM.md). Direction selection is pending.
 
 ### TASK-023 — Connected regression command (2026-12-28)
 
@@ -1000,4 +1019,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Review the proposed frontend redesign with the user before implementation, starting with the landing-page hero and student dashboard. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Continue Orbit with the scholarships workspace and eligibility results. Preserve evidence, suspicious-link blocking, missing information and manual verification. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

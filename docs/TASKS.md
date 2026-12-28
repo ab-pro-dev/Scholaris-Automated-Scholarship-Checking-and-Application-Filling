@@ -6,9 +6,14 @@ Tasks must be executed sequentially following their defined dependencies.
 
 ---
 
-## Planned frontend redesign
+## Orbit frontend redesign
 
-**Deferred until the current handoff work is finished.** Plan a complete visual redesign of Scholaris with a distinctive landing-page hero, a clear explanation of scholarship verification and a student dashboard that makes next actions easy to find. Establish a consistent responsive, accessible design across all screens. Preserve existing workflows, API contracts, security and explicit submission approval. Review design directions with the user before implementation.
+**In progress.** The user chose B · Orbit from the [concept study](design/scholaris-concepts.html) for the entire frontend. Follow the [rollout](DESIGN_SYSTEM.md#orbit-frontend-redesign).
+
+- **Completed locally** — Shared identity, public checker, responsive header, sign-in and registration shell. Saved light-theme preferences remain available.
+- **Completed locally** — Orbit dashboard and responsive workspace navigation. Verified status-based next steps, retry, new-student guidance and mobile access.
+- **Next** — Scholarship workspace and eligibility results. Keep evidence and warnings visible alongside the appropriate next action.
+- **Pending** — Refine profile, documents, application tracking and review. Preserve existing workflows, API contracts, security and explicit submission approval.
 
 ## Roadmap Overview
 

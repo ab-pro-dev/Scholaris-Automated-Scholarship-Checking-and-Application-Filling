@@ -1,5 +1,24 @@
 # Scholaris design system
 
+## Orbit frontend redesign
+
+Open [the offline concept preview](design/scholaris-concepts.html) in a browser. Use the top controls to compare the landing page and dashboard. The controls belong to the study only. All student records and reports are examples. The preview makes no network requests. The user selected B · Orbit for all screens. The other options remain for comparison.
+
+| Direction | Landing page | Dashboard | Tradeoff |
+| --- | --- | --- | --- |
+| A · Campus | An illustrated university, paper plane and a student’s question lead into the checker. | A forest-green review panel anchors a warm paper background. | The distinctive illustration needs a compact treatment on narrow screens. |
+| B · Orbit | A book and star chart pair with a dark canvas and bold type. | A low-glare workspace highlights the draft action in peach. | Dark surfaces require careful contrast checks for dense forms and documents. |
+| C · Proof | A sample report shows how to interpret evidence before checking a link. | Compact, light surfaces keep labels and actions prominent. | The sample takes space and must never be mistaken for a real assessment. |
+
+**Selected direction** — Orbit. Use the [shared theme](../DESIGN.md) across the product. Reserve the large illustration for public and account entry screens. In the student workspace, prioritize a clear next action and legible document and application content. Keep the public checker available without an account. Preserve the current verdict categories and block application actions for suspicious links.
+
+### Rollout
+
+1. **Shared identity and public checker · Completed locally.** The homepage, sign-in and registration use the book and star artwork. Public and signed-in headers share the new mark and theme choice. The responsive report keeps the public verification controls and evidence visible.
+2. **Dashboard and navigation · Completed locally.** See [desktop](design/orbit-dashboard-1360.png) and [mobile](design/orbit-dashboard-390.png) previews with fictional records. Show a link check for first-time applicants. Otherwise prioritize manual steps, failed submissions, missing information, approval, review and drafts in that order. Use the most recently updated item within each group. Exclude suspicious links from draft actions. Percentages describe field matching, never submission progress. Use a horizontal navigation bar on desktop and a keyboard-dismissible menu on smaller screens.
+3. **Remaining journeys.** Apply the approved design to sign-in and registration, profile, documents, scholarship verification and eligibility, application tracking and field review. Preserve answer sources, manual portal access and the separate explicit submission decision.
+4. **Release checks.** Verify keyboard order, focus return, screen reader announcements, text contrast, reduced motion and narrow layouts. Rerun authentication and handoff tests. Keep pilot-only controls out of production.
+
 ## Private portal verification pilot
 
 The application review page keeps the direct portal link available and labels the separate test window explicitly. Opening it authorizes a temporary connection. After verification, the existing dashboard decision controls the one-time form read.

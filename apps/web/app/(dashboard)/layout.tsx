@@ -2,11 +2,13 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
+import { useTheme } from '@/components/use-theme';
+import { DashboardAccount } from '@/components/dashboard-account';
+import { Wordmark } from '@/components/orbit';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   FileText,
   FolderOpen,
-  GraduationCap,
   LayoutDashboard,
   Loader2,
   LogOut,
@@ -31,8 +33,8 @@ const DASHBOARD_NAV = [
   { href: '/dashboard', label: 'Overview', icon: LayoutDashboard },
   { href: '/scholarships', label: 'Scholarships', icon: SearchCheck },
   { href: '/applications', label: 'Applications', icon: FileText },
-  { href: '/profile', label: 'Applicant Profile', icon: UserCircle2 },
-  { href: '/documents', label: 'Document Vault', icon: FolderOpen },
+  { href: '/profile', label: 'Profile', icon: UserCircle2 },
+  { href: '/documents', label: 'Documents', icon: FolderOpen },
 ];
 
 export default function DashboardLayout({
@@ -47,7 +49,20 @@ export default function DashboardLayout({
   const [verificationFailed, setVerificationFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
-  const [isDark, setIsDark] = useState(false);
+  const { isDark, toggleTheme } = useTheme();
+
+  const menuButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    if (!mobileNavOpen) return;
+    const close = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setMobileNavOpen(false);
+        menuButton.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', close);
+    return () => document.removeEventListener('keydown', close);
+  }, [mobileNavOpen]);
 
   const signingOut = useRef(false);
   useEffect(() => watchDashboardSession(() => {
@@ -58,17 +73,6 @@ export default function DashboardLayout({
   }), []);
 
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem('scholaris-theme');
-      const prefersDark =
-        saved === 'dark' ||
-        (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches);
-      document.documentElement.classList.toggle('dark', prefersDark);
-      setIsDark(prefersDark);
-    } catch {
-      // ignore
-    }
-
     const cached = getStoredUser();
     if (cached) {
       setAuthUser(cached);
@@ -101,16 +105,6 @@ export default function DashboardLayout({
     };
   }, [pathname, router, attempt]);
 
-  const toggleTheme = () => {
-    const next = !isDark;
-    setIsDark(next);
-    document.documentElement.classList.toggle('dark', next);
-    try {
-      localStorage.setItem('scholaris-theme', next ? 'dark' : 'light');
-    } catch {
-      // ignore
-    }
-  };
 
   const handleSignOut = async () => {
     signingOut.current = true;
@@ -167,15 +161,18 @@ export default function DashboardLayout({
           backgroundColor: 'var(--nav-bg)',
           borderColor: 'var(--border)',
         }}
-        className="sticky top-0 z-40 border-b backdrop-blur-md"
+        className="sticky top-0 z-40 border-b"
       >
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
+        <div className="orbit-wrap relative h-[76px] flex items-center justify-between gap-1 sm:gap-4">
+          <div className="flex items-center gap-1 sm:gap-3">
             <button
               type="button"
+              ref={menuButton}
               onClick={() => setMobileNavOpen((prev) => !prev)}
               style={{ borderColor: 'var(--border)', color: 'var(--ink)' }}
-              className="lg:hidden w-10 h-10 rounded-md border inline-flex items-center justify-center cursor-pointer"
+              className="lg:hidden w-11 h-11 rounded-md border inline-flex items-center justify-center cursor-pointer"
+              aria-expanded={mobileNavOpen}
+              aria-controls="workspace-nav"
               aria-label={mobileNavOpen ? 'Close navigation' : 'Open navigation'}
             >
               {mobileNavOpen ? (
@@ -186,24 +183,31 @@ export default function DashboardLayout({
             </button>
 
             <Link href="/" className="flex items-center gap-2.5 shrink-0">
-              <div
-                style={{
-                  backgroundColor: 'var(--primary)',
-                  color: 'var(--on-primary)',
-                }}
-                className="w-9 h-9 rounded-md flex items-center justify-center"
-              >
-                <GraduationCap className="w-5 h-5" aria-hidden="true" />
-              </div>
-              <span className="font-serif text-xl font-bold tracking-tight text-[var(--ink)]">
-                Scholaris
-              </span>
+              <Wordmark />
             </Link>
           </div>
 
-          <div className="flex items-center gap-2.5">
+          <nav id="workspace-nav" aria-label="Dashboard navigation"
+            className={`${mobileNavOpen ? 'flex' : 'hidden'} absolute top-full inset-x-0 max-h-[calc(100dvh-76px)] overflow-y-auto lg:max-h-none lg:overflow-visible flex-col gap-1 rounded-b-xl border border-[var(--border)] bg-[var(--nav-bg)] p-3 shadow-lg lg:static lg:flex lg:flex-row lg:border-0 lg:p-0 lg:shadow-none`}>
+            {DASHBOARD_NAV.map(({ href, label, icon: Icon }) => {
+              const current = pathname === href || pathname.startsWith(href + '/');
+              return (
+                <Link key={href} href={href} prefetch={false}
+                  aria-current={current ? 'page' : undefined}
+                  onClick={() => setMobileNavOpen(false)}
+                  className={`inline-flex min-h-11 items-center gap-3 rounded-lg px-2 xl:px-3 text-sm font-semibold hover:bg-[var(--surface)] ${current
+                    ? 'bg-[var(--surface)] text-[var(--accent-ink)]'
+                    : 'text-[var(--ink-2)]'}`}>
+                  <Icon className="size-4 lg:hidden" aria-hidden="true" />
+                  {label}
+                </Link>
+              );
+            })}
+          </nav>
+
+          <div className="flex items-center gap-1 sm:gap-2.5">
             {authUser?.user?.email && (
-              <span className="hidden sm:inline-flex items-center px-3 py-1.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs font-mono text-[var(--ink-2)]">
+              <span className="hidden sm:block max-w-[30vw] lg:max-w-[9vw] xl:max-w-[14vw] truncate text-sm text-[var(--ink-2)]">
                 {authUser.user.email}
               </span>
             )}
@@ -217,7 +221,7 @@ export default function DashboardLayout({
                 backgroundColor: 'var(--surface)',
                 color: 'var(--ink)',
               }}
-              className="w-10 h-10 rounded-md border inline-flex items-center justify-center cursor-pointer hover:border-[var(--accent)] transition-colors"
+              className="w-11 h-11 rounded-md border inline-flex items-center justify-center cursor-pointer hover:border-[var(--accent)] transition-colors"
             >
               {isDark ? (
                 <Sun className="w-4 h-4" aria-hidden="true" />
@@ -229,12 +233,13 @@ export default function DashboardLayout({
             <button
               type="button"
               onClick={handleSignOut}
+              aria-label="Sign Out"
               style={{
                 borderColor: 'var(--border)',
                 backgroundColor: 'var(--surface)',
                 color: 'var(--ink)',
               }}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-md border text-xs sm:text-sm font-bold cursor-pointer hover:border-[var(--ink)] transition-colors"
+              className="inline-flex items-center gap-1.5 min-h-[44px] px-3 rounded-md border text-xs sm:text-sm font-bold cursor-pointer hover:border-[var(--ink)] transition-colors"
             >
               <LogOut className="w-4 h-4" aria-hidden="true" />
               <span className="hidden sm:inline">Sign Out</span>
@@ -243,54 +248,9 @@ export default function DashboardLayout({
         </div>
       </header>
 
-      <div className="max-w-7xl w-full mx-auto flex-1 px-4 sm:px-6 py-8 grid grid-cols-1 lg:grid-cols-[14.5rem_minmax(0,1fr)] gap-8">
-        <aside
-          className={`${
-            mobileNavOpen ? 'block' : 'hidden'
-          } lg:block space-y-1.5`}
-        >
-          <nav aria-label="Dashboard navigation" className="space-y-1">
-            {DASHBOARD_NAV.map((item) => {
-              const Icon = item.icon;
-              const isActive = pathname === item.href;
-              return (
-                <Link
-                  key={item.href}
-                  href={item.href}
-                  prefetch={false}
-                  onClick={() => setMobileNavOpen(false)}
-                  style={
-                    isActive
-                      ? {
-                          backgroundColor: 'var(--surface)',
-                          borderColor: 'var(--border)',
-                          color: 'var(--ink)',
-                        }
-                      : undefined
-                  }
-                  className={`flex items-center gap-2.5 min-h-[42px] px-3.5 rounded-md text-sm font-semibold transition-colors ${
-                    isActive
-                      ? 'border border-l-[3px] border-l-[var(--accent)] shadow-xs'
-                      : 'text-[var(--ink-2)] hover:text-[var(--ink)] hover:bg-[var(--bg-subtle)]'
-                  }`}
-                >
-                  <Icon
-                    className={`w-4 h-4 shrink-0 ${
-                      isActive ? 'text-[var(--accent-ink)]' : 'text-[var(--ink-muted)]'
-                    }`}
-                    aria-hidden="true"
-                  />
-                  {item.label}
-                </Link>
-              );
-            })}
-          </nav>
-        </aside>
-
-        <main id="main-content" tabIndex={-1} className="min-w-0 focus:outline-none">
-          {children}
-        </main>
-      </div>
+      <main id="main-content" tabIndex={-1} className="orbit-wrap flex-1 min-w-0 py-8 lg:py-12 focus:outline-none">
+        <DashboardAccount.Provider value={authUser}>{children}</DashboardAccount.Provider>
+      </main>
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { GraduationCap } from 'lucide-react';
+import { Wordmark } from '@/components/orbit';
 
 export function LandingFooter() {
   return (
@@ -11,25 +11,14 @@ export function LandingFooter() {
       }}
       className="border-t py-12"
     >
-      <div className="max-w-6xl mx-auto px-4 sm:px-6 space-y-10">
+      <div className="orbit-wrap space-y-10">
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-5 space-y-3">
             <Link href="/" className="inline-flex items-center gap-2.5 cursor-pointer">
-              <div
-                style={{
-                  backgroundColor: 'var(--primary)',
-                  color: 'var(--on-primary)',
-                }}
-                className="w-8 h-8 rounded-md flex items-center justify-center"
-              >
-                <GraduationCap className="w-4 h-4" aria-hidden="true" />
-              </div>
-              <span className="font-serif text-lg font-bold tracking-tight text-[var(--ink)]">
-                Scholaris
-              </span>
+              <Wordmark />
             </Link>
             <p className="text-sm text-[var(--ink-2)] max-w-sm leading-relaxed">
-              Academic link verification without sign-in, paired with a privacy-isolated, consent-gated workspace when you decide to apply.
+              Check scholarship links, prepare your application and review every answer before you submit.
             </p>
           </div>
 
@@ -68,22 +57,22 @@ export function LandingFooter() {
             <ul className="space-y-2 text-sm text-[var(--ink-2)]">
               <li>
                 <a href="#faq-no-login-check" className="hover:text-[var(--ink)] transition-colors">
-                  Free Public URL Check
+                  Free link checks
                 </a>
               </li>
               <li>
                 <a href="#faq-scam-blocking" className="hover:text-[var(--ink)] transition-colors">
-                  Upfront-Fee Blocking
+                  Scam warnings
                 </a>
               </li>
               <li>
                 <a href="#faq-privacy-vault" className="hover:text-[var(--ink)] transition-colors">
-                  Encrypted Vault Privacy
+                  Document privacy
                 </a>
               </li>
               <li>
                 <a href="#faq-mandatory-consent" className="hover:text-[var(--ink)] transition-colors">
-                  Signed Submission Gate
+                  Submission approval
                 </a>
               </li>
             </ul>
@@ -120,8 +109,8 @@ export function LandingFooter() {
           style={{ borderColor: 'var(--border-subtle)' }}
           className="pt-6 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[var(--ink-muted)]"
         >
-          <p>© {new Date().getFullYear()} Scholaris. Verify first, apply with explicit consent.</p>
-          <p className="font-mono">SSRF Network Firewall · Source-Tagged AI · Mandatory Consent Lock</p>
+          <p>© {new Date().getFullYear()} Scholaris.</p>
+          <a href="#verify" className="hover:underline">Back to the link checker ↑</a>
         </div>
       </div>
     </footer>

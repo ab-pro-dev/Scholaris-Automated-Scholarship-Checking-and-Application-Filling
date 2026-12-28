@@ -2,6 +2,7 @@
 
 import React, { useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
+import { OrbitBook } from '@/components/orbit';
 import { getStoredAccessToken, hasCookieSession, watchSessionChanges } from '@/lib/auth-client';
 import { TurnstileWidget } from '@/components/security/turnstile-widget';
 import {
@@ -13,7 +14,7 @@ import {
   Loader2,
   Lock,
   RotateCcw,
-  Search,
+  Link2,
   ShieldAlert,
   ShieldCheck,
   X,
@@ -238,14 +239,14 @@ export function HeroChecker() {
     <form onSubmit={handleCheckUrl} className="space-y-3" aria-label="Verify scholarship URL">
       <label
         htmlFor={inputId}
-        className="block text-xs font-mono font-semibold uppercase tracking-wider text-[var(--ink-muted)]"
+        className="sr-only"
       >
         Scholarship Portal URL
       </label>
 
-      <div className="p-2 rounded-lg border border-[var(--border)] bg-[var(--surface)] shadow-sm flex flex-col md:flex-row items-stretch md:items-center gap-2 focus-within:border-[var(--accent)] focus-within:ring-2 focus-within:ring-[var(--accent)]/20 transition-all duration-150">
+      <div className="orbit-check">
         <div className="flex items-center gap-2 flex-1 min-w-0 px-2.5">
-          <Search className="w-4 h-4 text-[var(--ink-muted)] shrink-0" aria-hidden="true" />
+          <Link2 className="w-5 h-5 text-[var(--ink-muted)] shrink-0" aria-hidden="true" />
           <input
             ref={inputRef}
             id={inputId}
@@ -263,8 +264,8 @@ export function HeroChecker() {
                 handleClearInput();
               }
             }}
-            placeholder="Paste scholarship link here (e.g. https://fellowships.stanford.edu/apply)"
-            className="w-full min-h-[44px] bg-transparent text-sm sm:text-base text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+            placeholder="Paste scholarship link"
+            className="w-full min-w-0 min-h-[44px] bg-transparent text-base text-[var(--ink)] placeholder:text-[var(--ink-muted)] focus:outline-none"
           />
           {urlInput && (
             <button
@@ -302,7 +303,7 @@ export function HeroChecker() {
           <button
             type="submit"
             disabled={isChecking}
-            className="flex-1 md:flex-none inline-flex items-center justify-center gap-2 min-h-[44px] px-6 rounded-md bg-[var(--accent)] text-[var(--on-accent)] text-sm font-bold cursor-pointer hover:opacity-90 disabled:opacity-60 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+            className="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-sm font-bold cursor-pointer hover:opacity-90 disabled:opacity-60 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
           >
             {isChecking ? (
               <>
@@ -473,53 +474,24 @@ export function HeroChecker() {
   };
 
   return (
-    <section id="verify" className="scroll-mt-16 hero-verify-band">
-      <div className="max-w-[56rem] w-full mx-auto px-4 sm:px-6 space-y-8">
-        <div className="text-center space-y-4">
-          <h1 className="font-serif text-4xl sm:text-5xl lg:text-[3.5rem] font-bold tracking-[-0.025em] leading-[1.08] text-[var(--ink)] [text-wrap:balance]">
-            Verify scholarship links and auto-fill applications with AI.
-          </h1>
-
-          <p className="text-base sm:text-lg text-[var(--ink-2)] max-w-2xl mx-auto leading-relaxed [text-wrap:pretty]">
-            Paste any scholarship URL below to screen for scams no account needed. When a portal checks out, Scholaris extracts its form fields, matches your profile and transcripts, and pre-fills the application for your final review.
+    <section id="verify" className="orbit-wrap scroll-mt-20">
+      <div className={result ? 'orbit-result' : 'orbit-hero'}>
+        <div className="min-w-0">
+          <h1>Your next step<br />starts with <span>trust.</span></h1>
+          <p className="orbit-intro">
+            Found a scholarship? Check the source, spot possible scams and decide whether to apply.
           </p>
-        </div>
-
-        <div className="space-y-5">
           {renderCheckForm('hero-scholarship-url')}
-
-          <div aria-live="polite" className="space-y-3">
-            {isChecking && result && (
-              <p className="text-xs font-mono text-[var(--accent-ink)]">
-                Inspecting updated URL… showing previous report until check completes.
-              </p>
-            )}
-
-            {!result ? (
-              <div className="hls-v2 text-xs">
-                <div className="hls2-card space-y-1.5">
-                  <p className="font-mono font-semibold text-[var(--accent-ink)]">01 · Free Link Verification</p>
-                  <p className="text-[var(--ink-2)] leading-relaxed [text-wrap:pretty]">
-                    Screens domains, HTTPS, and upfront-fee scams before you share{'\u00A0'}anything.
-                  </p>
-                </div>
-                <div className="hls2-card space-y-1.5">
-                  <p className="font-mono font-semibold text-[var(--accent-ink)]">02 · AI Profile & Form Auto-Fill</p>
-                  <p className="text-[var(--ink-2)] leading-relaxed [text-wrap:pretty]">
-                    Extracts portal fields, parses transcripts, and pre-fills answers from your{'\u00A0'}vault.
-                  </p>
-                </div>
-                <div className="hls2-card space-y-1.5">
-                  <p className="font-mono font-semibold text-[var(--accent-ink)]">03 · Consent-Locked Submission</p>
-                  <p className="text-[var(--ink-2)] leading-relaxed [text-wrap:pretty]">
-                    Tags every field’s source and pauses for your explicit sign-off before{'\u00A0'}submitting.
-                  </p>
-                </div>
-              </div>
-            ) : (
-              renderDossierBlock()
-            )}
-          </div>
+          <p className="mt-4 text-sm text-[var(--ink-2)]">Free to check &nbsp; · &nbsp; No account required</p>
+        </div>
+        {!result && <OrbitBook />}
+        <div className="orbit-report" aria-live="polite">
+          {isChecking && result && (
+            <p className="mb-3 text-sm text-[var(--accent-ink)]">
+              Checking the new link. The previous report is still visible.
+            </p>
+          )}
+          {result && renderDossierBlock()}
         </div>
       </div>
     </section>

@@ -1,27 +1,5 @@
 import type { Metadata } from 'next';
-import { Atkinson_Hyperlegible, Crimson_Pro, JetBrains_Mono } from 'next/font/google';
 import './globals.css';
-
-const atkinson = Atkinson_Hyperlegible({
-  subsets: ['latin'],
-  weight: ['400', '700'],
-  variable: '--font-sans',
-  display: 'swap',
-});
-
-const crimsonPro = Crimson_Pro({
-  subsets: ['latin'],
-  weight: ['500', '600', '700'],
-  variable: '--font-serif',
-  display: 'swap',
-});
-
-const jetbrainsMono = JetBrains_Mono({
-  subsets: ['latin'],
-  weight: ['400', '500', '600'],
-  variable: '--font-mono',
-  display: 'swap',
-});
 
 export const metadata: Metadata = {
   title: 'Scholaris — Academic Scholarship Verification & Application Assistant',
@@ -38,8 +16,13 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${atkinson.variable} ${crimsonPro.variable} ${jetbrainsMono.variable}`}
+      className="dark"
     >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html:
+          "try{if(localStorage.getItem('scholaris-theme')==='light')document.documentElement.classList.remove('dark')}catch{}"
+        }} />
+      </head>
       <body className="min-h-screen font-sans antialiased">
         {children}
       </body>
