@@ -14,7 +14,9 @@ import { chromium } from 'playwright';
 const revocation = process.env.HANDOFF_REVOCATION === '1';
 const failures = process.env.HANDOFF_FAILURES === '1';
 const startup = process.env.HANDOFF_STARTUP === '1';
-test(startup ? 'blocked viewer, interrupted grant, lost reservation response and recovery' :
+const concurrency = process.env.HANDOFF_CONCURRENCY === '1';
+test(concurrency ? 'concurrent dashboard viewers, cancellation and fresh retry' :
+  startup ? 'blocked viewer, interrupted grant, lost reservation response and recovery' :
   failures ? 'login rejection, failed and expired codes, unsupported CAPTCHA, fresh retry and manual fallback' :
   revocation ? 'active viewer revocation and supervised release' : 'cookie sessions, private form read, decline, navigation and revocation', { timeout: 150_000 }, async t => {
   const web = new URL('../../web/', import.meta.url);
@@ -125,6 +127,7 @@ test(startup ? 'blocked viewer, interrupted grant, lost reservation response and
     return (await (await loggedIn).json()).data.tokens.accessToken;
   };
   const passwordAccess = await signIn();
+  if (concurrency) return exerciseViewer(browser, passwordAccess, page, 'concurrency');
   if (startup) {
     // Independent cookie-mode logins without replacing the dashboard's cookie.
     const independent = async (path: string, payload: object) => {

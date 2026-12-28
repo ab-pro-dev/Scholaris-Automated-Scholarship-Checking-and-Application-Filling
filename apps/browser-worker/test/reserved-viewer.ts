@@ -10,6 +10,7 @@ import { HandoffRelay } from '../src/security/handoff-relay.js';
 import { fixturePortal, formUrl, portal, policy as reviewed } from './handoff-portal.js';
 
 import type { Gateway } from './viewer-gateway.js';
+import { raceViewers } from './viewer-concurrency.js';
 import { connectViewer } from './viewer-client.js';
 import { setTimeout as delay } from 'node:timers/promises';
 
@@ -35,7 +36,7 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
     destroy: id => active!.destroy(id),
   }));
   return async (browser: Browser, access: string, dashboard?: Page,
-    action: 'end' | 'decline' | 'read' | 'failures' | { otherLogin: string; otherStudent: string } | Interruption = 'read') => {
+    action: 'end' | 'decline' | 'read' | 'failures' | 'concurrency' | { otherLogin: string; otherStudent: string } | Interruption = 'read') => {
     const interrupt = typeof action === 'function' || action === 'authority';
     const exited = latch();
     const acknowledge = latch();
@@ -102,12 +103,14 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
       }
     };
     let session: Awaited<ReturnType<typeof start>> | undefined;
+    let attachments = 0;
     gateway.open = origin => {
       const connection = reservations.openConnection(origin);
       return {
         ...connection,
         async attach(token, disconnect) {
           const { assignment } = await connection.attach(token);
+          attachments++;
           try {
             session = await start(assignment, disconnect);
             return session.relay;
@@ -129,6 +132,15 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
         const open = dashboard.getByRole('button', { name: 'Open private viewer' });
         await open.waitFor();
         if (process.env.CHECK_SCREENSHOTS) await dashboard.screenshot({ path: process.env.CHECK_SCREENSHOTS + '/launch.png' });
+        if (action === 'concurrency') {
+          return await raceViewers(dashboard, db, application.id, supervisor, async (assignment, expected) => {
+            assert.equal(attachments, expected);
+            assert.ok(session);
+            assert.equal(session.assignment, assignment);
+            assert.deepEqual(session.fixture.writes, []);
+            await session.pool.close();
+          });
+        }
         if (typeof action === 'object') {
           const fallback = dashboard.getByRole('link', { name: 'Open scholarship portal (new tab)' });
           const rows = () => db.handoffReservation.findMany({ where: { applicationId: application.id } });

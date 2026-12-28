@@ -6,12 +6,18 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 now releases unused pilot reservations after a lost creation response using the original request ID. No real provider has been enabled. Public deployments still use manual completion and public retry.
+- **Current work** TASK-023 has verified simultaneous dashboard launches for a single pilot slot. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Simultaneous viewer launches (2026-12-28)
+
+- Ran the [connected concurrency suite](AUTH_CUTOVER.md#test-the-connected-flow) three consecutive times with attachment counting. Two tabs shared a login and paused application. Each run produced one HTTP 201, one HTTP 409 and one successful attachment before release.
+- The losing tab cancelled another attempt with its conflict response held back. The original viewer responded to keyboard input and remained interactive. After supervised shutdown and release, the other tab obtained a different reservation and browser assignment. Neither session wrote to the fixture, saved fields or recorded approval.
+- Existing reservation handling passed these checks without changes to the API or dashboard.
 
 ### TASK-023 — Lost reservation response recovery (2026-12-28)
 
@@ -988,4 +994,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Continue TASK-023 by testing simultaneous viewer launches from two dashboard tabs. Verify that only one viewer attaches and that a failed or cancelled attempt cannot interrupt the winner. Keep public handoff disabled.
+Consolidate the five connected pilot suites into one opt-in regression command. Run them sequentially, restore the default web build even after failure and preserve the failing exit status. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

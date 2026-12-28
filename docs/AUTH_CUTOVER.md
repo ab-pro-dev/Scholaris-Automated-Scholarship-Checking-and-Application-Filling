@@ -16,14 +16,17 @@ pnpm --filter @scholaris/browser-worker run test:cookie-session
 pnpm --filter @scholaris/browser-worker run test:viewer-revocation
 pnpm --filter @scholaris/browser-worker run test:viewer-failures
 pnpm --filter @scholaris/browser-worker run test:viewer-startup
+pnpm --filter @scholaris/browser-worker run test:viewer-concurrency
 pnpm --filter @scholaris/web build
 ```
 
-Run the four suites sequentially because they share loopback ports. The revocation suite waits for the first live frame, then tests cross-tab logout, account replacement, account disablement and a simulated relay authorization failure. It delays delivery of the browser exit receipt to check that the reservation stays held.
+Run the five suites sequentially because they share loopback ports. The revocation suite waits for the first live frame, then tests cross-tab logout, account replacement, account disablement and a simulated relay authorization failure. It delays delivery of the browser exit receipt to check that the reservation stays held.
 
 The failure suite uses keyboard input against an offline portal. It checks incorrect passwords, incorrect and expired codes, and an unsupported expired CAPTCHA screen. After each failure, it checks the direct portal link without following it, then opens a fresh viewer on the same paused application. The previous session cannot be reused. No real credentials, challenges or provider requests are involved.
 
 The startup suite simulates a blocked popup, terminates the loopback socket after grant issuance but before delivery, and drops a successful reservation response. When the creation response is lost, the dashboard sends a single cancellation using the original request ID and pause ID. The suite verifies that it releases the unused slot without a second creation request. It also checks a late creation response, repeated cancellation, a different account, a second login, mismatched identifiers and an attached viewer. When cleanup is blocked too, the suite advances only the unused row’s deadline in disposable PostgreSQL, then verifies expiry through the API and launches a fresh viewer. These tests do not shorten the configured lifetime or reclaim an attached slot.
+
+The concurrency suite holds two independent creation requests from dashboard tabs sharing one login until both are ready. It expects one HTTP 201, one HTTP 409 and exactly one viewer attachment. After the losing tab cancels another attempt, the active viewer must respond to keyboard input. Once the supervisor confirms shutdown and the database records release, the other tab must be able to start a fresh assignment.
 
 ### Configuration and limits
 

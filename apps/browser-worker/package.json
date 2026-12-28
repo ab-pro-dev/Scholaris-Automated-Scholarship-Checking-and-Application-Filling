@@ -10,6 +10,7 @@
     "test": "vitest run",
     "test:web-auth": "tsx --test test/built-web-auth.ts",
     "test:cookie-session": "tsx --test test/cookie-session.ts",
+    "test:viewer-concurrency": "HANDOFF_CONCURRENCY=1 tsx --test test/cookie-session.ts",
     "test:viewer-startup": "HANDOFF_STARTUP=1 tsx --test test/cookie-session.ts",
     "test:viewer-failures": "HANDOFF_FAILURES=1 tsx --test test/cookie-session.ts",
     "test:viewer-revocation": "HANDOFF_REVOCATION=1 tsx --test test/cookie-session.ts",
