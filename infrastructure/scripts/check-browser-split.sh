@@ -48,15 +48,31 @@ compose=(docker compose --env-file /dev/null -p "scholaris-browser-check-$$" -f 
   for (const service of [browser, worker]) assert.notEqual(service.ipc, "host");
   console.log("Browser split configuration passed.");
 '
+sandbox=("${compose[@]}" -f infrastructure/scripts/handoff-sandbox.compose.yml)
+HANDOFF_ASSIGNMENT=$(node -p 'crypto.randomUUID()') "${sandbox[@]}" config --format json | node --input-type=module -e '
+  import assert from "node:assert/strict";
+  import { readFileSync } from "node:fs";
+  const { services: { chromium } } = JSON.parse(readFileSync(0, "utf8"));
+  assert.match(chromium.labels["org.scholaris.assignment"], /^[a-f0-9-]{36}$/);
+  assert.equal(chromium.restart, "no");
+  assert.equal(chromium.read_only, true);
+  assert.deepEqual(chromium.tmpfs.map(entry => entry.split(":")[0]).sort(), ["/home/node", "/tmp"]);
+  console.log("Dedicated sandbox configuration passed.");
+'
 if [[ ${1:-} == --config-only ]]; then exit 0; fi
 "${compose[@]}" build egress-proxy chromium browser-worker
 controller=""
+journal=""
 cleanup() {
   if (( $? != 0 )); then
     "${compose[@]}" logs --tail=40 chromium egress-proxy >&2 || true
   fi
   if [[ -n ${controller:-} ]]; then docker rm -f "$controller" >/dev/null 2>&1 || true; fi
   "${compose[@]}" down --timeout 10 --rmi local --volumes
+  if [[ -n $journal ]]; then
+    find "$journal" -maxdepth 1 -type f -delete
+    rmdir "$journal"
+  fi
 }
 trap cleanup EXIT
 "${compose[@]}" up -d --wait --wait-timeout 90 chromium
@@ -161,11 +177,19 @@ test "$result" = 0
 # Keep the same controller connected so that cleanup cannot mask a stale handle.
 docker rm "$controller" >/dev/null
 controller="scholaris-browser-check-$$-handoff"
-sandbox=("${compose[@]}" -f infrastructure/scripts/handoff-sandbox.compose.yml)
+journal=$(mktemp -d)
+supervisor=(node infrastructure/scripts/handoff-supervisor.mjs)
 start_sandbox() {
+  HANDOFF_ASSIGNMENT=$(node -p 'crypto.randomUUID()')
+  export HANDOFF_ASSIGNMENT
   "${sandbox[@]}" up -d --no-deps --force-recreate --wait --wait-timeout 90 chromium
   browser_id=$("${sandbox[@]}" ps -q chromium)
   test -n "$browser_id"
+  binding=("$journal" "scholaris-browser-check-$$" "$HANDOFF_ASSIGNMENT")
+  coproc WATCH { exec node infrastructure/scripts/handoff-smoke-controller.mjs "${binding[@]}" "$browser_id"; }
+  monitor=$WATCH_PID
+  read -r -t 15 -u "${WATCH[0]}" ready
+  test "$ready" = READY
   test "$(docker inspect -f '{{.HostConfig.RestartPolicy.Name}} {{.HostConfig.ReadonlyRootfs}}' "$browser_id")" = "no true"
   test -z "$(docker inspect -f '{{range .Mounts}}{{if ne .Type "tmpfs"}}{{.Type}}{{end}}{{end}}' "$browser_id")"
   docker exec "$browser_id" node -e '
@@ -183,15 +207,15 @@ for mode in graceful forced; do
   wait_for_marker "AUTHENTICATED_$mode"
   previous_id=$browser_id
   if [[ $mode == graceful ]]; then
-    docker stop --timeout 15 "$previous_id" >/dev/null
-    expected_exit=0
+    echo stop >&"${WATCH[1]}"
   else
-    docker kill --signal KILL "$previous_id" >/dev/null
-    expected_exit=137
+    echo revoke >&"${WATCH[1]}"
   fi
-  test "$(docker inspect -f '{{.State.Status}} {{.State.ExitCode}} {{.State.OOMKilled}}' "$previous_id")" = "exited $expected_exit false"
+  read -r -t 40 -u "${WATCH[0]}" result
+  wait "$monitor"
+  if [[ $mode == graceful ]]; then test "$result" = 'REMOVED requested'; else test "$result" = 'REMOVED revoked'; fi
+  "${supervisor[@]}" verify "${binding[@]}"
   wait_for_marker "DISCONNECTED_$mode"
-  docker rm --volumes "$previous_id" >/dev/null
   remaining=$(docker ps -aq --no-trunc --filter "id=$previous_id")
   test -z "$remaining"
   start_sandbox
@@ -201,3 +225,8 @@ done
 result=$(timeout 90 docker wait "$controller")
 docker logs "$controller"
 test "$result" = 0
+echo stop >&"${WATCH[1]}"
+read -r -t 40 -u "${WATCH[0]}" result
+wait "$monitor"
+test "$result" = 'REMOVED requested'
+"${supervisor[@]}" verify "${binding[@]}"

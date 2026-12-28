@@ -1,6 +1,8 @@
 # Local smoke test only. The host decides when a destroyed slot can be replaced.
 services:
   chromium:
+    labels:
+      org.scholaris.assignment: ${HANDOFF_ASSIGNMENT:?dedicated assignment required}
     restart: "no"
     read_only: true
     tmpfs:

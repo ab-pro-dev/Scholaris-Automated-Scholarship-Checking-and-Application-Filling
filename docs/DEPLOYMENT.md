@@ -128,6 +128,26 @@ The final handoff check uses a [test-only override](../infrastructure/scripts/ha
 
 The smoke test prints startup logs on failure and removes its disposable resources. For a deployed browser that fails its health check, inspect `docker compose -f docker-compose.prod.yml logs chromium`. Production startup requires a successful connection before consuming jobs. A disconnected client reconnects on the next job. Check uncertain submissions manually before retrying.
 
+### Dedicated handoff sandbox supervision
+
+The [host supervisor](../infrastructure/scripts/handoff-supervisor.mjs) is a Linux host process for a dedicated disposable Compose project. It uses Node 24, util-linux flock and the local Docker CLI on `/var/run/docker.sock`. Docker access is privileged. Keep the journal, command pipe and socket away from the web app, API, browser and worker. Public handoff remains disabled.
+
+Run `node infrastructure/scripts/check-handoff-supervisor.mjs` on a disposable Docker host. The default check uses a networkless Node container and expects one deliberate QUARANTINED result during the conflict test. The [browser split check](../infrastructure/scripts/check-browser-split.sh) exercises the actual Chromium target. Repeat both before rollout.
+
+1. Use a persistent, private directory owned by the supervisor with mode 0700 for each dedicated project. The journal must survive controller and supervisor restarts. Before starting a new container, reconcile any active record. Never replace a quarantined sandbox with Compose.
+2. Set HANDOFF_ASSIGNMENT to the trusted reservation UUID and use the [dedicated override](../infrastructure/scripts/handoff-sandbox.compose.yml) with the isolated production topology. Never point this at the ordinary browser pool. Start `node infrastructure/scripts/handoff-supervisor.mjs watch JOURNAL PROJECT ASSIGNMENT FULL_CONTAINER_ID EXPIRY_MS` with a private stdin pipe. Supply the absolute reservation expiry in Unix milliseconds. Wait for READY before allowing access. A launch failure requires reconciliation.
+3. The trusted same-host controller writes `renew N` followed by a newline only after successful authorization. N is the monotonic time in milliseconds from `process.hrtime.bigint()` at the start of that check. Renew every ten seconds. The lease lasts at most 30 seconds with a ten-minute absolute cap. Send `stop` for requested shutdown or `revoke` for immediate termination. EOF, invalid input and expiry also trigger termination.
+4. Require successful exit and `verify JOURNAL PROJECT ASSIGNMENT` on the same host before releasing a slot. Only the original watch result REMOVED requested is eligible for the separately authorized read transaction. A receipt alone never authorizes a read. Failure, uncertainty or a missing journal keeps the reservation blocked.
+5. After a crash, revoke access first. With the old supervisor stopped, use `recover JOURNAL PROJECT ASSIGNMENT` on the same script and verify again. Recovery only targets the original container ID on the recorded Docker engine. Other containers in the same slot block confirmation. Investigate conflicts manually. Never clear the active file to bypass a failure.
+
+The [host controller](../infrastructure/scripts/handoff-controller.mjs) starts the supervisor as its own child. Access to the inherited pipe is the local capability. No listening port, shared bearer token or Docker socket mount is required. The controller runs on the trusted Docker host, outside all application containers.
+
+Call `controlHandoff({ journal, project, assignment, container, expiresAt }, authorize)` with a full container ID and Unix millisecond expiry. Supply a trusted asynchronous authorization function that returns true only when the assignment is still eligible. The controller checks before returning the handle, every ten seconds and before requested destruction. Denials and errors cause revocation. A hung authority cannot extend the supervisor lease.
+
+Use `handle.destroy(assignment)` only after an authorized read. Use `handle.revoke()` for cancellation. Monitor `handle.completed` even when no command is pending. A quarantined result blocks release. On startup after revocation, `recoverHandoff({ journal, project, assignment })` verifies the receipt or completes interrupted removal. A failed call keeps the slot unavailable.
+
+The smoke controller supplies synthetic authorization only. Live deployment still needs the target environment's authenticated authorization provider and reservation reconciliation. No deployed service accepts viewer commands or automatically releases database reservations.
+
 ### Reverse Proxy & TLS
 Terminate TLS 1.2+ in front of ports `3000` (`web`) and `3001` (`api`) using Nginx, Caddy, or a managed cloud load balancer, forwarding `X-Forwarded-For` and `X-Forwarded-Proto`.
 

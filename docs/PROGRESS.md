@@ -6,12 +6,25 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** TASK-023 now launches the loopback viewer from application review for the synthetic portal. Public deployments still use manual completion and public retry.
+- **Current work** TASK-023 has passed local production-image checks with the deployment controller connected to the host supervisor. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### TASK-023 — Deployment controller and production image verification (2026-12-28)
+
+- Connected the trusted host controller to a dedicated supervisor child through inherited pipes. The controller checks assignment authorization at startup, every ten seconds and before requested destruction. Startup recovery verifies exact removal evidence without resuming a read.
+- All 13 disposable controller and supervisor cases passed. They included controller death, refusal, revocation, authorization withdrawal before destruction, renewal failure, supervisor restart, conflict quarantine and silent lease expiry.
+- The complete browser split check passed on local Docker 29.10.2 with production Compose targets and locked Playwright 1.65.1 Chromium revision 1255. Verified network restrictions, in-memory upload, restart with saved answers, and clean browser replacement after graceful and forced removal. A temporary bridge-local Debian download relay accelerated the build and was stopped afterwards. Package signatures and lockfile checks stayed enabled.
+- The controller smoke test used synthetic authorization. No shared database, public handoff or live deployment was changed. Repeat on the deployment host with its authenticated authority and verify reservation reconciliation before rollout.
+
+### TASK-023 — Host sandbox supervision (2026-12-28)
+
+- Added a host-only supervisor and connected it to the disposable Compose smoke test. The journal binds a reservation UUID to its Compose project, Docker engine and full container ID. Failed verification leaves the active record in place. Recovery can remove only the recorded sandbox.
+- Seven cases passed on local Docker 29.10.2 with a networkless Node container and again with a temporary image assembled from cached Chromium headless shell revision 1254. Covered requested removal, controller disconnect, deadline, invalid renewal, supervisor crash and recovery, conflicting container quarantine and a silent lease. A separate Compose run verified a live renderer and forced removal. Configuration checks passed.
+- Stopped the production image build after eight minutes during slow Debian package downloads. The cached test image differs from the locked production target. The full browser split smoke test and authenticated production controller integration remain outstanding. No deployed services changed.
 
 ### TASK-023 — Dashboard and private viewer (2026-12-27)
 
@@ -945,4 +958,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Continue TASK-023 with production sandbox shutdown supervision. Verify isolation, destruction evidence and quarantine on a disposable deployment before enabling live jobs. Keep public handoff disabled until transport, portal policy and deployment checks pass.
+Continue TASK-023 by reviewing a specific portal and testing an explicit allowlist for navigation and login actions with synthetic fixtures. Keep public handoff disabled until transport, authorization, portal policy and deployment checks pass.
