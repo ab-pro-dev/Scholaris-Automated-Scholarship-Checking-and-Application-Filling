@@ -17,8 +17,11 @@ Tasks must be executed sequentially following their defined dependencies.
 - **Completed locally** — Orbit document vault. Verified upload review, file search, OCR status refresh and retry, signed downloads and deletion confirmation using intercepted requests.
 - **Completed locally** — Orbit application tracking. Verified all nine statuses, missing items, provider search, deadline order and blocked listing behavior.
 - **Completed locally** — Orbit application review. Verified independent answer edits, vault selection, AI draft handling, preview failure, manual portal access and expiring approval.
-- **Next** — Investigate intermittent duplicate refresh requests in the built-client simultaneous 401s check. Keep the one-refresh assertion.
-- **Pending** — Finish accessibility, responsive layout and handoff release checks across Orbit.
+- **Completed locally** — [Cross-tab refresh handoff](CROSS_TAB_AUTH.md#web-lock-handoff-and-storage-delivery-2026-12-29). Verified delayed storage delivery and retained the one-refresh assertion across 60 two-tab runs.
+- **Verified locally** — [Orbit release audit](DESIGN_SYSTEM.md#orbit-release-audit). All 35 built-client checks and five local handoff suites passed. Native screen-reader output remains unverified.
+- **Completed locally** — Signed-in skip navigation. Verified first Tab, focus below the sticky header and subsequent content navigation at four widths.
+- **Completed locally** — [Public result announcements](DESIGN_SYSTEM.md#orbit-release-audit). Orca logged all four checks, including an identical repeat and a check after reload.
+- **Next** — Validate public checker keyboard and touch behavior on physical devices.
 
 ## Roadmap Overview
 

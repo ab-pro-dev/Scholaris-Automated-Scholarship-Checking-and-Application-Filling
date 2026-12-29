@@ -14,6 +14,34 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 2. Recently Completed Tasks and Active Work
 
+### Orbit · Repeat verification announcements (2026-12-29)
+
+- Separated the spoken verdict from the visual report, which is hidden when empty. A mounted polite region receives a new numbered paragraph per successful check. The existing submit guard prevents duplicate requests while the button remains focusable.
+- In the isolated Chrome/Orca 50.3 session, the original report produced two verdicts for four checks. A trial with direct status-bar text produced UI updates rather than speech. With the final markup, Orca logged exactly four spoken verdicts: unreadable, verified after reset, identical verified repeat, unreadable after reload. Used intercepted responses and speech logs, not audio playback.
+- Production build, 107 web tests, strict browser-test compilation and five landing cases passed. Browser assertions cover repeat announcements and retained button focus.
+
+### Orbit · Native announcement check (2026-12-29)
+
+- Ran Orca 50.3 with Chrome in an isolated GNOME Wayland session against the local production build and intercepted public checks. Inspected Orca’s speech-output log with audio disabled. No live scholarship site was contacted.
+- Each verdict was announced when tested first. In two runs with reversed order and a reload between checks, the second verdict was missing from speech output. Using Check Another Link without reloading, the unreadable and verified reports were announced but a third, repeated unreadable verdict was not logged. Cause not established. Labels ran together in the speech text.
+- Corrected the public browser fixture to match the API: UNCERTAIN is not SUSPICIOUS. Both tested verdicts retain the application link. All five landing cases and strict browser-test type checking passed. No production behavior changed.
+
+### Orbit · Workspace keyboard bypass (2026-12-29)
+
+- Shared the public skip link with the signed-in header. Activation closes mobile navigation and focuses the main landmark with clearance for the sticky header.
+- Production build, strict browser-test compilation and all nine targeted Chrome cases passed. Reviewed focused-link screenshots at 320, 390, 768 and 1360px. Native screen-reader speech remains unverified.
+
+### Orbit · Local release audit (2026-12-29)
+
+- Expanded the built-client suite from 23 to 35 checks, including 320px layouts, public skip navigation, reduced-motion scrolling, polite result updates, account form labels and dashboard keyboard navigation with Escape focus return. Reviewed Chrome screenshots across mobile, tablet and desktop. See the [audit findings](DESIGN_SYSTEM.md#orbit-release-audit).
+- Passed workspace type checks, strict compilation of the browser test, 107 web tests, 35 Chrome checks with intercepted APIs and all five connected handoff suites using disposable PostgreSQL and a synthetic provider. The default production build was restored. No live provider or deployment was changed.
+- The workspace lacks the public page’s keyboard bypass. Native screen-reader speech and physical touch devices were not tested.
+
+### Cross-tab refresh after Web Lock handoff (2026-12-29)
+
+- Reproduced duplicate requests in 3 of 20 traced Chrome runs. The second tab acquired the lock before seeing the first tab’s access token and result marker. Added a [bounded wait for storage updates](CROSS_TAB_AUTH.md#web-lock-handoff-and-storage-delivery-2026-12-29) and rechecked the login before reusing a result or refreshing.
+- Three new regressions failed before the change and passed afterward. They cover delayed success, outage and account replacement. The production build, workspace type checks, 107 web tests and 23 built-client tests passed. Repeated the original two-tab scenario 60 times and the outage scenario 12 times with intercepted endpoints. Each run recorded exactly one refresh. No cookie or write replay behavior changed.
+
 ### Orbit · Application review and approval (2026-12-29)
 
 - Grouped answers by form section, moved missing items ahead of saved answers and identified profile, document, student and AI sources. Corrected the essay response field. Saving a single answer preserves other local edits. File inputs use vault identifiers and display names. Review and vault share signed download handling.
@@ -1050,4 +1078,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Investigate duplicate token refreshes during simultaneous 401 responses before completing the Orbit release checks. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Check the public checker on physical devices. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

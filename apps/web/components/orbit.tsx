@@ -1,3 +1,15 @@
+export function SkipToContent({ onClick }: { onClick?: () => void }) {
+  return (
+    <a
+      href="#main-content"
+      onClick={onClick}
+      className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2 focus:rounded-md focus:bg-[var(--primary)] focus:text-[var(--on-primary)] focus:text-sm focus:font-bold"
+    >
+      Skip to main content
+    </a>
+  );
+}
+
 export function Wordmark() {
   return (
     <span className="inline-flex items-center gap-2 text-[var(--ink)]">

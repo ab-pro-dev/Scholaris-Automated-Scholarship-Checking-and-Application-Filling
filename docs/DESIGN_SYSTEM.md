@@ -23,6 +23,15 @@ Open [the offline concept preview](design/scholaris-concepts.html) in a browser.
 7. **Application review · Completed locally.** See [desktop](design/orbit-review-1360.png), [light tablet](design/orbit-review-768.png) and [mobile](design/orbit-review-390.png) examples using fictional answers. Prioritize missing information and keep the source beside each saved answer. Label AI drafts and keep generated essays separate until the student chooses what to use. Show saved document names and provide private downloads. Require a loaded preview before signing and a separate action to submit.
 8. **Release checks.** Verify keyboard order, focus return, screen reader announcements, text contrast, reduced motion and narrow layouts. Rerun authentication and handoff tests. Keep pilot-only controls out of production.
 
+### Orbit release audit
+
+Local Chrome review, 2026-12-29. The public checker, account forms, dashboard, scholarships, profile, vault, tracker and review passed page-width checks at 320, 390, 768 and 1360 CSS pixels. The checker also passed at 1280px. These are emulated widths, not physical touch-device tests.
+
+- **Keyboard bypass (resolved):** Both headers place the shared “Skip to main content” link first in the tab order. It becomes visible on focus. In the workspace, activation dismisses mobile navigation and targets the focusable main landmark. Keep its scroll margin aligned with the 76px header plus its 1px border.
+- **Announcements and motion:** Reduced-motion mode disables smooth scrolling. Keep a polite, atomic live region outside the report, which is hidden when empty. Each completed check inserts a new numbered paragraph with the domain, verdict, next step and page evidence. Do not announce the report controls or move focus. Orca 50.3 on Chrome logged all four checks, including an identical repeat and a reload.
+- **Contrast:** The lowest calculated contrast among `ink`, `ink-2`, `ink-muted` and `accent-ink` on `bg`, `bg-subtle` and `surface`, plus the primary and accent button pairs, was 5.35:1 in light mode and 7.33:1 in dark mode. This sample excludes overlays and transient states.
+- **Visual consistency:** The two source-scan warnings in `tracker.css` and `workspace.css` are intentional selected-state indicators paired with `aria-pressed`. Keep them distinct from decorative borders. The default build reported 113–130 kB first-load JavaScript for student routes; no runtime performance benchmark was run.
+
 ## Private portal verification pilot
 
 The application review page keeps the direct portal link available and labels the separate test window explicitly. Opening it authorizes a temporary connection. After verification, the existing dashboard decision controls the one-time form read.

@@ -97,6 +97,7 @@ function getVerdictTheme(status: PublicCheckResponseData['status']) {
 export function HeroChecker() {
   const [urlInput, setUrlInput] = useState('');
   const [result, setResult] = useState<PublicCheckResponseData | null>(null);
+  const [completedChecks, setCompletedChecks] = useState(0);
   const [isChecking, setIsChecking] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [pasteSuccess, setPasteSuccess] = useState(false);
@@ -198,7 +199,9 @@ export function HeroChecker() {
         );
       }
 
+      if (controller.signal.aborted) return;
       setResult(payload.data as PublicCheckResponseData);
+      setCompletedChecks(count => count + 1);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         return;
@@ -302,8 +305,8 @@ export function HeroChecker() {
 
           <button
             type="submit"
-            disabled={isChecking}
-            className="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-sm font-bold cursor-pointer hover:opacity-90 disabled:opacity-60 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
+            aria-disabled={isChecking}
+            className="flex-1 inline-flex items-center justify-center gap-2 min-h-[48px] px-4 rounded-lg bg-[var(--accent)] text-[var(--on-accent)] text-sm font-bold cursor-pointer hover:opacity-90 aria-disabled:opacity-60 transition-opacity duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)]"
           >
             {isChecking ? (
               <>
@@ -475,6 +478,17 @@ export function HeroChecker() {
 
   return (
     <section id="verify" className="orbit-wrap scroll-mt-20">
+      {/* Keep the live region mounted even when the empty report is display:none.
+          The check number distinguishes consecutive identical verdicts. */}
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {result && <p key={completedChecks}>{`Check ${completedChecks}. ${result.domain}. ${result.status === 'SUSPICIOUS'
+          ? 'Suspicious link. Application blocked.'
+          : result.status === 'VERIFIED'
+          ? 'Host verified. Review the scholarship details.'
+          : 'Uncertain. Confirm the scholarship with the sponsor.'} ${result.checks.pageFetched
+          ? 'Live page scanned.'
+          : isPageNotFound ? 'Page not found.' : 'Page could not be read.'}`}</p>}
+      </div>
       <div className={result ? 'orbit-result' : 'orbit-hero'}>
         <div className="min-w-0">
           <h1>Your next step<br />starts with <span>trust.</span></h1>
@@ -485,7 +499,7 @@ export function HeroChecker() {
           <p className="mt-4 text-sm text-[var(--ink-2)]">Free to check &nbsp; · &nbsp; No account required</p>
         </div>
         {!result && <OrbitBook />}
-        <div className="orbit-report" aria-live="polite">
+        <div className="orbit-report">
           {isChecking && result && (
             <p className="mb-3 text-sm text-[var(--accent-ink)]">
               Checking the new link. The previous report is still visible.

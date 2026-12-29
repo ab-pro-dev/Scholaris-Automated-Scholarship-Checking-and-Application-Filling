@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTheme } from '@/components/use-theme';
-import { Wordmark } from '@/components/orbit';
+import { SkipToContent, Wordmark } from '@/components/orbit';
 import { ArrowRight, LogOut, Menu, Moon, Sun, X } from 'lucide-react';
 import {
   signOut,
@@ -77,12 +77,7 @@ export function LandingHeader() {
       }}
       className="sticky top-0 z-50 border-b backdrop-blur-md transition-colors duration-200"
     >
-      <a
-        href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[60] focus:px-4 focus:py-2 focus:rounded-md focus:bg-[var(--primary)] focus:text-[var(--on-primary)] focus:text-sm focus:font-bold"
-      >
-        Skip to main content
-      </a>
+      <SkipToContent />
 
       <div className="orbit-wrap h-[76px] flex items-center justify-between gap-4">
         <Link href="/" className="flex items-center gap-2.5 shrink-0 cursor-pointer">

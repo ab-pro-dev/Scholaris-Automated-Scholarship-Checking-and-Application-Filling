@@ -134,9 +134,11 @@ test('expired approval requires a fresh signature without submitting', async t =
   assert.deepEqual(unexpected, []);
 });
 
-for (const width of [390, 1280]) {
+const orbitWidths = [320, 390, 768, 1360];
+
+for (const width of [...orbitWidths, 1280]) {
   test(`landing page distinguishes missing and current evidence at ${width}px`, async t => {
-    const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+    const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce' });
     t.after(() => page.close());
     page.setDefaultTimeout(8000);
     let readable = false;
@@ -156,22 +158,58 @@ for (const width of [390, 1280]) {
         domainCategory: 'ACADEMIC', domainNotes: 'Academic domain', scamFlags: [],
         checks: { https: true, ssrfSafe: true, pageFetched: readable },
         summary: readable ? 'Current award details found.' : 'The scholarship page could not be read.',
-        canApply: readable, requiresLoginToApply: true,
+        canApply: true, requiresLoginToApply: true,
       } } });
     });
     for (readable of [false, true]) {
       await page.goto(origin);
+      await page.keyboard.press('Tab');
+      assert.equal(await page.locator(':focus').innerText(), 'Skip to main content');
+      await page.keyboard.press('Enter');
+      await page.locator('main:focus').waitFor();
+      assert.equal(await page.evaluate(() => getComputedStyle(document.documentElement).scrollBehavior), 'auto');
       await page.getByPlaceholder(/Paste scholarship link/).fill('https://example.test/award');
       await page.getByRole('button', { name: 'Verify Link', exact: true }).click();
+      const status = page.locator('#verify [aria-live="polite"][aria-atomic="true"]');
+      const message = readable ? 'Host verified. Review the scholarship details. Live page scanned.'
+        : 'Uncertain. Confirm the scholarship with the sponsor. Page could not be read.';
       await page.getByText(readable ? 'Page: Live Page Scanned' : 'Page: Unreadable').waitFor();
+      assert.equal(await status.textContent(), 'Check 1. example.test. ' + message);
+      const verify = page.getByRole('button', { name: 'Verify Link', exact: true });
+      assert.ok(await verify.evaluate(el => el === document.activeElement));
+      await page.keyboard.press('Enter');
+      await until(async () => await status.textContent() === 'Check 2. example.test. ' + message, 'repeated verdict');
+      assert.ok(await verify.evaluate(el => el === document.activeElement));
       const warning = page.getByText(/A familiar domain alone cannot confirm/);
       assert.equal(await warning.isVisible(), !readable);
+      await page.getByRole('link', { name: 'Apply With Scholaris' }).waitFor();
       await page.getByText(readable ? 'Scam phrases: None detected' : 'Scam phrases: Not assessed').waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       if (process.env.CHECK_SCREENSHOTS) {
         await page.getByRole('heading', { name: 'Fixture Scholarship' }).evaluate(el => el.scrollIntoView({ block: 'center' }));
         await page.screenshot({ path: `${process.env.CHECK_SCREENSHOTS}/${width}-${readable}.png` });
       }
+    }
+  });
+}
+
+for (const width of orbitWidths) {
+  test(`account forms have labels and fit at ${width}px`, async t => {
+    const page = await browser.newPage({ viewport: { width, height: 900 }, serviceWorkers: 'block' });
+    t.after(() => page.close());
+    await page.route('**/*', route => {
+      const url = new URL(route.request().url());
+      return url.origin === origin && !url.pathname.startsWith('/api/') ? route.continue() : route.abort();
+    });
+    for (const path of ['/login', '/register']) {
+      await page.goto(origin + path);
+      const email = page.getByLabel(/email/i);
+      await email.waitFor({ timeout: 6000 });
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      assert.deepEqual(await page.locator('form input:visible').evaluateAll(inputs => inputs
+        .filter(input => !(input as HTMLInputElement).labels?.length).map(input => input.id)), []);
+      await email.press('Tab');
+      assert.equal(await page.locator(':focus').getAttribute('type'), 'password');
     }
   });
 }
@@ -282,7 +320,7 @@ for (const [scenario, expected] of Object.entries(scenarios)) {
   });
 }
 
-for (const width of [1360, 768, 390]) {
+for (const width of orbitWidths) {
   test(`scholarship evidence and eligibility stay distinct at ${width}px`, async t => {
     const page = await browser.newPage({
       viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce',
@@ -387,7 +425,7 @@ for (const width of [1360, 768, 390]) {
   });
 }
 
-for (const width of [1360, 768, 390]) {
+for (const width of orbitWidths) {
   test(`profile preserves drafts across record edits and retries at ${width}px`, async t => {
     const page = await browser.newPage({
       viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce',
@@ -501,7 +539,7 @@ for (const width of [1360, 768, 390]) {
   });
 }
 
-for (const width of [1360, 768, 390]) {
+for (const width of orbitWidths) {
   test(`vault reviews uploads, retries OCR and confirms removal at ${width}px`, async t => {
     const page = await browser.newPage({
       viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce',
@@ -636,7 +674,7 @@ for (const width of [1360, 768, 390]) {
   });
 }
 
-for (const width of [1360, 768, 390]) {
+for (const width of orbitWidths) {
   test(`application tracker shows safe next actions and deadlines at ${width}px`, async t => {
     const page = await browser.newPage({
       viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce',
@@ -687,7 +725,21 @@ for (const width of [1360, 768, 390]) {
       }
     });
     await page.goto(origin + '/applications');
-    await page.getByRole('button', { name: 'Try again' }).press('Enter');
+    const retry = page.getByRole('button', { name: 'Try again' });
+    await retry.waitFor();
+    await page.keyboard.press('Tab');
+    const skip = page.getByRole('link', { name: 'Skip to main content' });
+    assert.ok(await skip.evaluate(el => el === document.activeElement && el.getBoundingClientRect().height >= 24));
+    if (process.env.CHECK_SCREENSHOTS) {
+      await page.screenshot({ path: `${process.env.CHECK_SCREENSHOTS}/orbit-skip-${width}.png` });
+    }
+    await page.keyboard.press('Enter');
+    await page.locator('main:focus').waitFor();
+    assert.ok(await page.locator('main').evaluate(el =>
+      el.getBoundingClientRect().top >= document.querySelector('header')!.getBoundingClientRect().bottom));
+    await page.keyboard.press('Tab');
+    assert.ok(await page.locator('main :focus').isVisible());
+    await retry.press('Enter');
     const rows = page.getByRole('listitem').filter({ has: page.getByRole('heading', { level: 2 }) });
     await rows.first().waitFor();
     assert.equal(await rows.count(), 10);
@@ -722,11 +774,33 @@ for (const width of [1360, 768, 390]) {
     assert.equal(await rows.count(), 1);
     await page.getByRole('button', { name: 'Refresh applications' }).click();
     await page.getByText('No applications yet').waitFor();
+    await page.goto(origin + '/dashboard');
+    await page.getByRole('heading', { name: 'Start with a scholarship link' }).waitFor();
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const nav = page.getByRole('navigation', { name: 'Dashboard navigation' });
+    await page.keyboard.press('Tab');
+    assert.ok(await skip.evaluate(el => el === document.activeElement));
+    if (width < 1024) {
+      const menu = page.getByRole('button', { name: 'Open navigation' });
+      await page.keyboard.press('Tab');
+      assert.ok(await menu.evaluate(el => el === document.activeElement && getComputedStyle(el).outlineStyle !== 'none'));
+      await page.keyboard.press('Enter');
+      await nav.waitFor();
+      await page.keyboard.press('Tab');
+      await page.keyboard.press('Tab');
+      assert.ok(await nav.locator('a:focus').isVisible());
+      await page.keyboard.press('Escape');
+      await menu.waitFor();
+      assert.ok(await menu.evaluate(el => el === document.activeElement));
+      assert.equal(await nav.isVisible(), false);
+    } else {
+      assert.equal(await nav.locator('[aria-current="page"]').getAttribute('href'), '/dashboard');
+    }
     assert.deepEqual(unexpected, []);
   });
 }
 
-for (const width of [1360, 768, 390]) {
+for (const width of orbitWidths) {
   test(`review keeps unsaved answers independent and requires a visible preview at ${width}px`, async t => {
     const page = await browser.newPage({
       viewport: { width, height: 900 }, serviceWorkers: 'block', reducedMotion: 'reduce',

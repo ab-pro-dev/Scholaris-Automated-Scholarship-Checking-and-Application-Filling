@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useTheme } from '@/components/use-theme';
 import { DashboardAccount } from '@/components/dashboard-account';
-import { Wordmark } from '@/components/orbit';
+import { SkipToContent, Wordmark } from '@/components/orbit';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   FileText,
@@ -163,6 +163,7 @@ export default function DashboardLayout({
         }}
         className="sticky top-0 z-40 border-b"
       >
+        <SkipToContent onClick={() => setMobileNavOpen(false)} />
         <div className="orbit-wrap relative h-[76px] flex items-center justify-between gap-1 sm:gap-4">
           <div className="flex items-center gap-1 sm:gap-3">
             <button
@@ -248,7 +249,7 @@ export default function DashboardLayout({
         </div>
       </header>
 
-      <main id="main-content" tabIndex={-1} className="orbit-wrap flex-1 min-w-0 py-8 lg:py-12 focus:outline-none">
+      <main id="main-content" tabIndex={-1} className="orbit-wrap scroll-mt-[77px] flex-1 min-w-0 py-8 lg:py-12 focus:outline-none">
         <DashboardAccount.Provider value={authUser}>{children}</DashboardAccount.Provider>
       </main>
     </div>
