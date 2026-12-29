@@ -12,8 +12,13 @@ Tasks must be executed sequentially following their defined dependencies.
 
 - **Completed locally** — Shared identity, public checker, responsive header, sign-in and registration shell. Saved light-theme preferences remain available.
 - **Completed locally** — Orbit dashboard and responsive workspace navigation. Verified status-based next steps, retry, new-student guidance and mobile access.
-- **Next** — Scholarship workspace and eligibility results. Keep evidence and warnings visible alongside the appropriate next action.
-- **Pending** — Refine profile, documents, application tracking and review. Preserve existing workflows, API contracts, security and explicit submission approval.
+- **Completed locally** — Orbit scholarship workspace and eligibility results. Verified source evidence, suspicious-link blocking, missing details and empty criteria at three screen widths.
+- **Completed locally** — Orbit student profile. Verified missing field shortcuts, editing, draft preservation, save retry and deletion confirmation.
+- **Completed locally** — Orbit document vault. Verified upload review, file search, OCR status refresh and retry, signed downloads and deletion confirmation using intercepted requests.
+- **Completed locally** — Orbit application tracking. Verified all nine statuses, missing items, provider search, deadline order and blocked listing behavior.
+- **Completed locally** — Orbit application review. Verified independent answer edits, vault selection, AI draft handling, preview failure, manual portal access and expiring approval.
+- **Next** — Investigate intermittent duplicate refresh requests in the built-client simultaneous 401s check. Keep the one-refresh assertion.
+- **Pending** — Finish accessibility, responsive layout and handoff release checks across Orbit.
 
 ## Roadmap Overview
 

@@ -6,13 +6,44 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** Orbit is the selected frontend direction. The shared identity, public entry screens and dashboard are implemented locally.
+- **Current work** Orbit is the selected frontend direction. The shared identity, public entry screens, dashboard, scholarship workspace, eligibility results, student profile, document vault, application tracking and review are implemented locally.
 - **Handoff pilot** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### Orbit · Application review and approval (2026-12-29)
+
+- Grouped answers by form section, moved missing items ahead of saved answers and identified profile, document, student and AI sources. Corrected the essay response field. Saving a single answer preserves other local edits. File inputs use vault identifiers and display names. Review and vault share signed download handling.
+- Require a loaded current preview before signing or submitting. Retained approval expiry, the separate submission button, manual portal guidance and the private form reading choice. No application was submitted.
+- Production build, workspace type checks, 104 web tests and 25 targeted API tests passed. Reviewed [desktop, tablet and phone previews](DESIGN_SYSTEM.md#orbit-frontend-redesign) using synthetic responses. No live provider or storage connection was tested.
+- All 23 browser tests passed together on the final run after synchronizing the profile tests with editor focus. The simultaneous 401s test observed two token refreshes instead of one on an earlier full run and one of three isolated reruns. The cause remains unconfirmed. No authentication code or refresh assertions were changed.
+
+### Orbit · Application tracking (2026-12-29)
+
+- Reused dashboard status labels and actions. Added provider search using providerName, all nine status filters, clickable totals, source warnings, missing counts and deadline sorting. Field matching percentages describe mapped answers only. Suspicious listings route to scholarship checks.
+- Compared deadlines as UTC calendar dates, consistent with the scholarship catalog. The default order follows most recent updates. No approval or submission requests originate from the tracker.
+- Production build, workspace type checks, 104 web tests and 20 built-client browser tests passed. Reviewed [tracker previews](DESIGN_SYSTEM.md#orbit-frontend-redesign) at 1360, 768 and 390 pixels with intercepted API responses and fictional records.
+
+### Orbit · Document vault (2026-12-29)
+
+- Added file selection and category review before upload, search by name or category, clearer OCR status, retries, signed downloads and confirmation before deletion. Storage uploads omit browser credentials and referrers. The list retains only display metadata in React state.
+- The list endpoint includes extracted text. Limit automatic refresh to four checks at 15-second intervals while the page is visible and files are queued or processing. Manual refresh remains available. A future metadata-only endpoint would reduce the amount of private data transferred.
+- Production build, workspace type checks, 102 web tests and 17 browser tests passed. [Previews](DESIGN_SYSTEM.md#orbit-frontend-redesign) show fictional files. Browser tests intercepted API and storage traffic. Live storage and OCR workers were not exercised.
+
+### Orbit · Student profile (2026-12-29)
+
+- Corrected the web client to read the nested personal profile and separate record collections returned by the API. Students can edit education, languages, awards and experience through existing endpoints. Switching sections preserves form drafts in memory while the page stays open.
+- Added shortcuts for common missing details, validation with shared schemas, retry after errors and confirmation before deletion. No student data is stored in browser storage by the profile editor.
+- The production build, workspace type checks, 102 web tests and 14 browser tests passed. Reviewed [profile previews](DESIGN_SYSTEM.md#orbit-frontend-redesign) with fictional records on desktop, tablet and phone. Browser tests intercepted API requests and did not write to a live account.
+
+### Orbit · Scholarships and eligibility (2026-12-29)
+
+- Rebuilt the catalog and detail view with search, link intake and responsive navigation. Corrected the web client’s verification, extraction and eligibility response types. Source warnings stay separate from profile matching. Suspicious listings only allow rechecking the source.
+- Added a criterion checklist, missing profile fields and a link to the profile. Refreshing requirements clears the previous result. A check without criteria shows guidance instead of a match score.
+- The production build, workspace type checks, 102 web tests and 11 browser tests passed. Reviewed [previews](DESIGN_SYSTEM.md#orbit-frontend-redesign) at 390, 768 and 1360 pixels. Browser tests used intercepted responses and fictional records. Live provider verification and application submission were outside this check.
 
 ### Orbit · Student dashboard and navigation (2026-12-28)
 
@@ -1019,4 +1050,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Continue Orbit with the scholarships workspace and eligibility results. Preserve evidence, suspicious-link blocking, missing information and manual verification. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Investigate duplicate token refreshes during simultaneous 401 responses before completing the Orbit release checks. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

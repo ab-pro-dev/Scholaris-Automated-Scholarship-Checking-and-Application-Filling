@@ -4,73 +4,7 @@ import {
   DashboardApplicationItem,
 } from '@/lib/auth-client';
 
-export interface FieldMappingItem {
-  fieldId: string;
-  fieldKey?: string;
-  label?: string | null;
-  fieldType?: string | null;
-  mappedValue?: string | null;
-  sourceType?: 'PROFILE' | 'DOCUMENT' | 'USER_INPUT' | 'AI_DRAFT' | string | null;
-  confidence?: number | null;
-  isRequired?: boolean;
-  isResolved?: boolean;
-}
-
-export interface ReviewSectionItem {
-  sectionName?: string;
-  name?: string;
-  pageNumber?: number;
-  fields: FieldMappingItem[];
-}
-
-export interface MissingInfoItem {
-  id: string;
-  prompt?: string | null;
-  category?: string | null;
-  fieldId?: string | null;
-  fieldLabel?: string | null;
-  isResolved?: boolean;
-  userResponse?: string | null;
-}
-
-export interface ApplicationReviewData {
-  portalUrl?: string;
-  pausedSessionId?: string;
-  pilotViewer?: ApplicationReviewDTO['pilotViewer'];
-  handoff?: ApplicationReviewDTO['handoff'];
-  matchingPending?: boolean;
-  previewJobId?: string;
-  fillStatus?: 'QUEUED' | 'ACTIVE' | 'FAILED' | 'COMPLETED' | 'STALE' | null;
-  applicationId: string;
-  status: string;
-  userApprovedAt?: string | null;
-  submittedAt?: string | null;
-  scholarship?: {
-    id: string;
-    title: string;
-    providerName?: string | null;
-    websiteUrl?: string | null;
-    applicationUrl?: string | null;
-    deadline?: string | null;
-    fundingType?: string | null;
-  };
-  previewScreenshotUrl?: string | null;
-  summary: {
-    totalFieldsCount: number;
-    filledFieldsCount: number;
-    unresolvedCount: number;
-    missingCount: number;
-    canAuthorizeSubmission: boolean;
-    completionPercentage: number;
-  };
-  sections: ReviewSectionItem[];
-  attachedDocuments?: Array<{
-    id?: string;
-    name?: string;
-    category?: string;
-  }>;
-  unresolvedMissingItems: MissingInfoItem[];
-}
+export type ApplicationReviewData = ApplicationReviewDTO;
 
 export interface SubmissionStatusData {
   status: string;
@@ -126,7 +60,7 @@ export function updateFieldMapping(
   id: string,
   input: { fieldId: string; mappedValue: string }
 ) {
-  return authenticatedFetch<FieldMappingItem>(
+  return authenticatedFetch<unknown>(
     `/api/v1/applications/${id}/field-mappings`,
     {
       method: 'PATCH',
@@ -140,7 +74,7 @@ export function resolveMissingInfoItem(
   infoId: string,
   userResponse: string
 ) {
-  return authenticatedFetch<MissingInfoItem>(
+  return authenticatedFetch<unknown>(
     `/api/v1/applications/${applicationId}/missing-info/${infoId}`,
     {
       method: 'PUT',
@@ -157,7 +91,7 @@ export function draftApplicationEssay(
     targetTone?: 'ACADEMIC' | 'MOTIVATIONAL' | 'PROFESSIONAL' | 'PERSONAL';
   }
 ) {
-  return authenticatedFetch<{ draft?: string; content?: string; essay?: string }>(
+  return authenticatedFetch<{ essayDraft: string }>(
     `/api/v1/applications/${id}/draft-essay`,
     {
       method: 'POST',

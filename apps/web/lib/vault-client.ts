@@ -1,3 +1,6 @@
+import type {
+  AchievementInput, EducationRecordInput, ExperienceInput, LanguageSkillInput, UpdateProfileInput,
+} from '@scholaris/validation';
 import { authenticatedFetch } from '@/lib/auth-client';
 
 export type GenderOption = 'MALE' | 'FEMALE' | 'OTHER' | 'PREFER_NOT_TO_SAY';
@@ -62,7 +65,7 @@ export interface ExperienceItem {
   description?: string | null;
 }
 
-export interface FullApplicantProfile {
+export interface PersonalProfile {
   id: string;
   userId: string;
   firstName: string;
@@ -79,10 +82,14 @@ export interface FullApplicantProfile {
   altEmail?: string | null;
   familyIncomeTier?: string | null;
   financialStatement?: string | null;
-  educationRecords?: EducationRecordItem[];
-  languageSkills?: LanguageSkillItem[];
-  achievements?: AchievementItem[];
-  experiences?: ExperienceItem[];
+}
+
+export interface FullApplicantProfile {
+  profile: PersonalProfile | null;
+  education: EducationRecordItem[];
+  languages: LanguageSkillItem[];
+  achievements: AchievementItem[];
+  experiences: ExperienceItem[];
 }
 
 export interface DocumentItem {
@@ -100,111 +107,32 @@ export function getFullProfile() {
   return authenticatedFetch<FullApplicantProfile>('/api/v1/profile');
 }
 
-export function updateProfile(data: {
-  firstName?: string;
-  middleName?: string | null;
-  lastName?: string;
-  dateOfBirth?: string | null;
-  gender?: GenderOption | null;
-  nationality?: string;
-  residenceCountry?: string;
-  city?: string;
-  address?: string | null;
-  phone?: string | null;
-  altEmail?: string | null;
-  familyIncomeTier?: string | null;
-  financialStatement?: string | null;
-}) {
-  return authenticatedFetch<FullApplicantProfile>('/api/v1/profile', {
+export function updateProfile(data: UpdateProfileInput) {
+  return authenticatedFetch<PersonalProfile>('/api/v1/profile', {
     method: 'PATCH',
     body: JSON.stringify(data),
   });
 }
 
-export function createEducation(data: {
-  level: EducationLevel;
-  institution: string;
-  degree?: string | null;
-  fieldOfStudy: string;
-  startDate: string;
-  endDate?: string | null;
-  isCurrent: boolean;
-  gpa?: number | null;
-  maxGpa?: number | null;
-  honors?: string | null;
-}) {
-  return authenticatedFetch<EducationRecordItem>('/api/v1/profile/education', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
+function records<Input, Item>(path: string) {
+  const endpoint = '/api/v1/profile/' + path;
+  return {
+    save(data: Input, id?: string) {
+      return authenticatedFetch<Item>(id ? endpoint + '/' + encodeURIComponent(id) : endpoint, {
+        method: id ? 'PATCH' : 'POST',
+        body: JSON.stringify(data),
+      });
+    },
+    remove(id: string) {
+      return authenticatedFetch<{ message: string }>(endpoint + '/' + encodeURIComponent(id), { method: 'DELETE' });
+    },
+  };
 }
 
-export function deleteEducation(id: string) {
-  return authenticatedFetch<{ deleted: boolean }>(`/api/v1/profile/education/${id}`, {
-    method: 'DELETE',
-  });
-}
-
-export function createLanguage(data: {
-  language: string;
-  isNative: boolean;
-  proficiencyLevel?: string | null;
-  testType?: LanguageTestType | null;
-  testScore?: string | null;
-  testDate?: string | null;
-}) {
-  return authenticatedFetch<LanguageSkillItem>('/api/v1/profile/languages', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
-}
-
-export function deleteLanguage(id: string) {
-  return authenticatedFetch<{ deleted: boolean }>(`/api/v1/profile/languages/${id}`, {
-    method: 'DELETE',
-  });
-}
-
-export function createAchievement(data: {
-  title: string;
-  issuer?: string | null;
-  dateReceived?: string | null;
-  description?: string | null;
-}) {
-  return authenticatedFetch<AchievementItem>('/api/v1/profile/achievements', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
-}
-
-export function deleteAchievement(id: string) {
-  return authenticatedFetch<{ deleted: boolean }>(
-    `/api/v1/profile/achievements/${id}`,
-    { method: 'DELETE' }
-  );
-}
-
-export function createExperience(data: {
-  type: ExperienceType;
-  organization: string;
-  roleTitle: string;
-  startDate: string;
-  endDate?: string | null;
-  isCurrent: boolean;
-  description?: string | null;
-}) {
-  return authenticatedFetch<ExperienceItem>('/api/v1/profile/experiences', {
-    method: 'POST',
-    body: JSON.stringify(data),
-  });
-}
-
-export function deleteExperience(id: string) {
-  return authenticatedFetch<{ deleted: boolean }>(
-    `/api/v1/profile/experiences/${id}`,
-    { method: 'DELETE' }
-  );
-}
+export const education = records<EducationRecordInput, EducationRecordItem>('education');
+export const languages = records<LanguageSkillInput, LanguageSkillItem>('languages');
+export const achievements = records<AchievementInput, AchievementItem>('achievements');
+export const experiences = records<ExperienceInput, ExperienceItem>('experiences');
 
 export function listDocuments(category?: DocumentCategory) {
   const query = category ? `?category=${encodeURIComponent(category)}` : '';
@@ -254,7 +182,26 @@ export function reprocessDocument(id: string) {
 }
 
 export function deleteDocument(id: string) {
-  return authenticatedFetch<{ deleted: boolean }>(`/api/v1/documents/${id}`, {
+  return authenticatedFetch<{ message: string }>(`/api/v1/documents/${id}`, {
     method: 'DELETE',
   });
+}
+
+// Signed storage URLs must never receive the application's bearer token.
+export function storageUrl(value: string) {
+  const url = new URL(value);
+  if (url.username || url.password || !(url.protocol === 'https:' ||
+      (url.protocol === 'http:' && location.protocol === 'http:'))) {
+    throw new Error('Invalid storage link');
+  }
+  return url.href;
+}
+
+export async function downloadDocument(file: Pick<DocumentItem, 'id' | 'name'>) {
+  const { downloadUrl } = await getDocumentDownloadUrl(file.id);
+  const link = document.createElement('a');
+  link.href = storageUrl(downloadUrl);
+  link.download = file.name;
+  link.rel = 'noreferrer noopener';
+  link.click();
 }

@@ -1,577 +1,183 @@
 'use client';
 
-import React, { Suspense, useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import {
-  AlertTriangle,
-  ArrowRight,
-  CheckCircle2,
-  ExternalLink,
-  ListChecks,
-  Loader2,
-  RefreshCw,
-  SearchCheck,
-  ShieldAlert,
-  ShieldCheck,
-  Sparkles,
-} from 'lucide-react';
-import {
-  analyzeScholarship,
-  createApplication,
-  EligibilityResultItem,
-  evaluateEligibility,
-  extractRequirements,
-  getRequirements,
-  listScholarships,
-  ScholarshipItem,
-  ScholarshipRequirementItem,
-  VerificationStatus,
-  verifyScholarship,
-} from '@/lib/scholarships-client';
+import { Suspense, useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
+import { ArrowRight, ChevronRight, Link2, Plus, RefreshCw, Search } from 'lucide-react';
+import { analyzeScholarship, listScholarships, pageSize } from '@/lib/scholarships-client';
+import { ScholarshipDetail, Verdict, type Listing } from '@/components/scholarships/scholarship-detail';
+import './workspace.css';
 
-function getVerificationBadge(status: VerificationStatus) {
-  switch (status) {
-    case 'VERIFIED':
-      return {
-        label: 'Verified Portal',
-        classes:
-          'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300',
-        Icon: ShieldCheck,
-      };
-    case 'SUSPICIOUS':
-      return {
-        label: 'Suspicious · Blocked',
-        classes:
-          'border-red-600/40 bg-red-600/10 text-red-700 dark:text-red-300',
-        Icon: ShieldAlert,
-      };
-    case 'UNVERIFIED':
-      return {
-        label: 'Unverified',
-        classes:
-          'border-amber-600/35 bg-amber-600/10 text-amber-800 dark:text-amber-300',
-        Icon: AlertTriangle,
-      };
-    default:
-      return {
-        label: 'Pending Verification',
-        classes:
-          'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--ink-2)]',
-        Icon: SearchCheck,
-      };
-  }
-}
-
-function ScholarshipsWorkspaceContent() {
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const initialUrl = searchParams.get('url') || '';
-
-  const [urlInput, setUrlInput] = useState(initialUrl);
-  const [titleInput, setTitleInput] = useState('');
-  const [scholarships, setScholarships] = useState<ScholarshipItem[]>([]);
+function ScholarshipsWorkspace() {
+  const initialUrl = useSearchParams().get('url') || '';
+  const [url, setUrl] = useState(initialUrl);
+  const [title, setTitle] = useState('');
+  const [adding, setAdding] = useState(Boolean(initialUrl));
+  const [items, setItems] = useState<Listing[]>([]);
+  const [revision, setRevision] = useState(0);
+  const [selected, setSelected] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [more, setMore] = useState(false);
+  const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [analyzing, setAnalyzing] = useState(false);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const [expandedId, setExpandedId] = useState<string | null>(null);
-  const [requirementsById, setRequirementsById] = useState<
-    Record<string, ScholarshipRequirementItem[]>
-  >({});
-  const [eligibilityById, setEligibilityById] = useState<
-    Record<string, EligibilityResultItem>
-  >({});
-  const [statusMessage, setStatusMessage] = useState('');
-  const [errorMessage, setErrorMessage] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [listError, setListError] = useState('');
+  const [formError, setFormError] = useState('');
+  const [notice, setNotice] = useState('');
+  const detail = useRef<HTMLDivElement>(null);
+  const current = items.find(item => item.id === selected) ?? items[0];
+  const disabled = busy || loading || saving;
 
   useEffect(() => {
     if (initialUrl) {
-      setUrlInput(initialUrl);
+      setUrl(initialUrl);
+      setAdding(true);
     }
   }, [initialUrl]);
 
-  const loadScholarships = async () => {
+  async function load(term: string, number = 1, append = false) {
     setLoading(true);
+    setListError('');
+    setNotice('');
     try {
-      const items = await listScholarships();
-      setScholarships(Array.isArray(items) ? items : []);
-      setErrorMessage('');
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to load scholarships.'
-      );
+      const batch = await listScholarships(number, term);
+      setItems(prev => {
+        if (!append) return batch;
+        const known = new Set(prev.map(item => item.id));
+        return [...prev, ...batch.filter(item => !known.has(item.id))];
+      });
+      if (!append) setRevision(n => n + 1);
+      if (number === 1 && term !== query) setSelected('');
+      setMore(batch.length === pageSize);
+      setPage(number);
+      setQuery(term);
+    } catch {
+      setListError('Could not load scholarships. Check your connection and try again.');
     } finally {
       setLoading(false);
     }
-  };
+  }
 
-  useEffect(() => {
-    void loadScholarships();
-  }, []);
+  useEffect(() => { void load(''); }, []);
 
-  const handleAnalyze = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setStatusMessage('');
-    setErrorMessage('');
+  function select(id: string, message = '') {
+    setNotice(message);
+    setSelected(id);
+    requestAnimationFrame(() => {
+      detail.current?.focus({ preventScroll: true });
+      detail.current?.scrollIntoView({ block: 'start' });
+    });
+  }
 
-    const trimmed = urlInput.trim();
-    if (!trimmed) {
-      setErrorMessage('Please enter a scholarship portal URL.');
+  async function add(event: React.FormEvent) {
+    event.preventDefault();
+    if (disabled) return;
+    setFormError('');
+    try {
+      const value = new URL(url.trim());
+      if (!['http:', 'https:'].includes(value.protocol) || value.username || value.password) throw new Error();
+    } catch {
+      setFormError('Enter a public link starting with https:// or http:// without login details.');
       return;
     }
-
-    setAnalyzing(true);
+    setSaving(true);
     try {
-      const created = await analyzeScholarship({
-        url: trimmed,
-        title: titleInput.trim() || undefined,
-      });
-      setUrlInput('');
-      setTitleInput('');
-      await loadScholarships();
-      const scholarship = created.scholarship;
-      if (scholarship?.id) {
-        setExpandedId(scholarship.id);
-      }
-      setStatusMessage(`Ingested "${scholarship?.title || trimmed}".`);
+      const { scholarship, isExisting } = await analyzeScholarship({ url: url.trim(), title: title.trim() || undefined });
+      setItems(prev => [scholarship, ...(query ? [] : prev.filter(item => item.id !== scholarship.id))]);
+      if (query) { setPage(0); setMore(true); }
+      setSearch('');
+      setQuery('');
+      setListError('');
+      setAdding(false);
+      setTitle('');
+      setUrl('');
+      setRevision(n => n + 1);
+      select(scholarship.id, isExisting ? 'Opened the existing listing.' : 'Link added. Verify the source to see the evidence.');
     } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to analyze scholarship URL.'
-      );
+      setFormError(err instanceof Error ? err.message : 'Could not add the link. Try again.');
     } finally {
-      setAnalyzing(false);
+      setSaving(false);
     }
-  };
-
-  const handleVerify = async (item: ScholarshipItem) => {
-    setBusyId(item.id);
-    setStatusMessage('');
-    setErrorMessage('');
-    try {
-      const updated = await verifyScholarship(item.id);
-      setScholarships((prev) =>
-        prev.map((s) => (s.id === item.id ? { ...s, ...updated } : s))
-      );
-      setStatusMessage(
-        `Authenticity check completed for "${item.title}": ${updated.verificationStatus}.`
-      );
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Verification failed.'
-      );
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleExtractRequirements = async (item: ScholarshipItem) => {
-    setBusyId(item.id);
-    setStatusMessage('');
-    setErrorMessage('');
-    try {
-      const reqs = await extractRequirements(item.id);
-      setRequirementsById((prev) => ({
-        ...prev,
-        [item.id]: Array.isArray(reqs) ? reqs : [],
-      }));
-      setExpandedId(item.id);
-      setStatusMessage(`Extracted requirements for "${item.title}".`);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Failed to extract requirements.'
-      );
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleCheckEligibility = async (item: ScholarshipItem) => {
-    setBusyId(item.id);
-    setStatusMessage('');
-    setErrorMessage('');
-    try {
-      const result = await evaluateEligibility(item.id);
-      setEligibilityById((prev) => ({ ...prev, [item.id]: result }));
-      setExpandedId(item.id);
-      setStatusMessage(`Eligibility match evaluated for "${item.title}".`);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Eligibility check failed.'
-      );
-    } finally {
-      setBusyId(null);
-    }
-  };
-
-  const handleToggleDetails = async (item: ScholarshipItem) => {
-    if (expandedId === item.id) {
-      setExpandedId(null);
-      return;
-    }
-    setExpandedId(item.id);
-    if (!requirementsById[item.id]) {
-      try {
-        const reqs = await getRequirements(item.id);
-        setRequirementsById((prev) => ({
-          ...prev,
-          [item.id]: Array.isArray(reqs) ? reqs : [],
-        }));
-      } catch {
-        // ignore if none extracted yet
-      }
-    }
-  };
-
-  const handleStartApplication = async (item: ScholarshipItem) => {
-    if (item.verificationStatus === 'SUSPICIOUS') {
-      setErrorMessage('Suspicious portals are blocked from application creation.');
-      return;
-    }
-    setBusyId(item.id);
-    setStatusMessage('');
-    setErrorMessage('');
-    try {
-      const app = await createApplication(item.id);
-      router.push(`/applications/${app.id}/review`);
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to start application.'
-      );
-      setBusyId(null);
-    }
-  };
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[var(--border)]">
-        <div className="space-y-1">
-          <p className="font-mono text-xs font-semibold uppercase tracking-widest text-[var(--accent-ink)]">
-            Portal Verification & Eligibility
-          </p>
-          <h1 className="font-serif text-3xl font-bold tracking-tight text-[var(--ink)]">
-            Scholarships Workspace
-          </h1>
-          <p className="text-sm text-[var(--ink-2)]">
-            Ingest any scholarship link, run AI authenticity and eligibility checks, and launch an auto-filled application draft.
-          </p>
+    <div className="sch-workspace">
+      <div className="flex flex-wrap items-center justify-between gap-5">
+        <div>
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-.04em]">Scholarships</h1>
+          <p className="mt-3 text-[var(--ink-2)] sm:text-lg">Check a source, compare requirements and decide where to apply.</p>
         </div>
-
-        <button
-          type="button"
-          onClick={() => void loadScholarships()}
-          className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs font-mono font-semibold text-[var(--ink-2)] hover:text-[var(--ink)] cursor-pointer shrink-0"
-        >
-          <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-          Refresh List
+        <button className="sch-button sch-primary" onClick={() => setAdding(!adding)}
+          aria-expanded={adding} aria-controls="add-scholarship" disabled={saving || busy}>
+          {!adding && <Plus size={18} aria-hidden="true" />}{adding ? 'Cancel' : 'Add a link'}
         </button>
       </div>
 
-      {/* URL Ingestion Form */}
-      <form
-        onSubmit={handleAnalyze}
-        style={{
-          backgroundColor: 'var(--surface)',
-          borderColor: 'var(--border)',
-        }}
-        className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-6 space-y-4"
-      >
-        <div className="grid grid-cols-1 lg:grid-cols-[1.6fr_1fr_auto] gap-3 items-end">
-          <div className="space-y-1.5">
-            <label
-              htmlFor="sch-url"
-              className="block text-xs font-mono font-semibold text-[var(--ink-2)]"
-            >
-              Scholarship Portal URL
-            </label>
-            <input
-              id="sch-url"
-              type="url"
-              required
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="https://scholarship.university.edu/apply"
-              style={{
-                backgroundColor: 'var(--bg)',
-                borderColor: 'var(--border)',
-                color: 'var(--ink)',
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-md border text-sm placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <label
-              htmlFor="sch-title"
-              className="block text-xs font-mono font-semibold text-[var(--ink-2)]"
-            >
-              Title (optional)
-            </label>
-            <input
-              id="sch-title"
-              type="text"
-              value={titleInput}
-              onChange={(e) => setTitleInput(e.target.value)}
-              placeholder="Auto-detected if blank"
-              style={{
-                backgroundColor: 'var(--bg)',
-                borderColor: 'var(--border)',
-                color: 'var(--ink)',
-              }}
-              className="w-full min-h-[44px] px-3.5 rounded-md border text-sm placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={analyzing}
-            style={{
-              backgroundColor: 'var(--primary)',
-              color: 'var(--on-primary)',
-            }}
-            className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-md text-sm font-bold cursor-pointer hover:opacity-90 disabled:opacity-60"
-          >
-            {analyzing ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-                Analyzing…
-              </>
-            ) : (
-              <>
-                <SearchCheck className="w-4 h-4" aria-hidden="true" />
-                Analyze Portal
-              </>
-            )}
-          </button>
+      <form id="add-scholarship" hidden={!adding} onSubmit={add} className="mt-7 rounded-2xl bg-[var(--surface)] p-5 sm:p-7 border border-[var(--border)]">
+        <div className="grid gap-4 lg:grid-cols-[1.5fr_1fr_auto] items-end">
+          <label className="font-semibold" htmlFor="sch-url">Public scholarship link
+            <span className="sch-field mt-2"><Link2 aria-hidden="true" size={18} />
+              <input id="sch-url" type="url" required autoComplete="off" placeholder="https://university.edu/award"
+                value={url} onChange={e => setUrl(e.target.value)} disabled={saving} />
+            </span>
+          </label>
+          <label className="font-semibold" htmlFor="sch-title">Title <span className="font-normal text-[var(--ink-muted)]">(optional)</span>
+            <span className="sch-field mt-2">
+              <input id="sch-title" maxLength={255} placeholder="Use the page title" value={title} onChange={e => setTitle(e.target.value)} disabled={saving} />
+            </span>
+          </label>
+          <button className="sch-button sch-primary" disabled={disabled}>{saving ? 'Adding…' : 'Add scholarship'} <ArrowRight size={17} aria-hidden="true" /></button>
         </div>
-
-        {statusMessage && (
-          <p className="rounded-md border border-emerald-600/40 bg-emerald-600/10 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-            <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            {statusMessage}
-          </p>
-        )}
-
-        {errorMessage && (
-          <p
-            role="alert"
-            className="rounded-md border border-red-600/40 bg-red-600/10 px-4 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300"
-          >
-            {errorMessage}
-          </p>
-        )}
+        <p className="mt-3 text-sm text-[var(--ink-muted)]">Listings are shared. Keep personal invitation links and private details out of the catalog.</p>
+        {formError && <p role="alert" className="mt-3 text-red-800 dark:text-red-300">{formError}</p>}
       </form>
 
-      {/* Scholarships List */}
-      {loading ? (
-        <div className="py-12 text-center text-sm font-mono text-[var(--ink-muted)]">
-          Loading scholarships…
+      <div className="mt-8 grid gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.85fr)] lg:gap-10">
+        <section aria-label="Scholarship catalog" className="min-w-0">
+          <div className="flex items-center gap-2">
+            <form role="search" className="sch-field flex-1 min-w-0" onSubmit={e => { e.preventDefault(); if (!disabled) void load(search.trim()); }}>
+              <input type="search" aria-label="Search scholarships" placeholder="Title, provider or site" value={search} onChange={e => setSearch(e.target.value)} />
+              <button type="submit" aria-label="Search catalog" className="size-11 grid place-items-center shrink-0" disabled={disabled}><Search size={19} /></button>
+            </form>
+            <button className="sch-button" aria-label="Refresh scholarships" disabled={disabled} onClick={() => load(query)}>
+              <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
+            </button>
+          </div>
+          {query && <button className="orbit-link !mt-1 text-sm" disabled={disabled} onClick={() => { setSearch(''); void load(''); }}>Clear search</button>}
+          {listError && <p role="alert" className="py-4 text-red-800 dark:text-red-300">{listError}</p>}
+          {loading && <p role="status" className="py-4">Loading scholarships…</p>}
+          {items.length > 0 && (
+            <div className="mt-4 flex gap-2 overflow-x-auto snap-x p-1 lg:block lg:max-h-[65vh] lg:space-y-1 lg:overflow-y-auto">
+              {items.map(item => (
+                <button key={item.id} aria-pressed={item.id === current.id} disabled={disabled}
+                  className="sch-selection" onClick={() => select(item.id)}>
+                  <span className="min-w-0">
+                    <Verdict status={item.verificationStatus} />
+                    <span className="block font-bold my-1">{item.title}</span>
+                    <span className="block text-sm text-[var(--ink-muted)]">{item.providerName}</span>
+                  </span>
+                  <ChevronRight aria-hidden="true" size={18} className="shrink-0" />
+                </button>
+              ))}
+              {more && <button className="orbit-link shrink-0 snap-start" disabled={disabled} onClick={() => load(query, page + 1, true)}>Load more scholarships</button>}
+            </div>
+          )}
+        </section>
+        <div ref={detail} tabIndex={-1} className="min-w-0 scroll-mt-24 rounded-2xl">
+          {notice && <p role="status" className="mb-3 text-[var(--ink-2)]">{notice}</p>}
+          {current ? <ScholarshipDetail key={revision + ':' + current.id} item={current} busy={disabled} setBusy={setBusy}
+            update={value => { setNotice(''); setItems(prev => prev.map(item => item.id === value.id ? value : item)); }} /> :
+            !loading && !listError && <div role="status" className="py-4">
+              <h2 className="text-2xl font-bold">{query ? 'No matches found' : 'Start with a scholarship link'}</h2>
+              <p className="mt-2 text-[var(--ink-2)]">{query ? 'Try another title or provider.' : 'Add a public listing to check its source and eligibility criteria.'}</p>
+            </div>}
         </div>
-      ) : scholarships.length === 0 ? (
-        <div
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-          }}
-          className="rounded-lg border p-10 text-center space-y-2"
-        >
-          <p className="font-serif text-xl font-bold text-[var(--ink)]">
-            No scholarships analyzed yet
-          </p>
-          <p className="text-sm text-[var(--ink-2)] max-w-md mx-auto">
-            Paste a scholarship URL above to inspect its authenticity, extract application requirements, and check your eligibility.
-          </p>
-        </div>
-      ) : (
-        <div className="space-y-4">
-          {scholarships.map((item) => {
-            const badge = getVerificationBadge(item.verificationStatus);
-            const BadgeIcon = badge.Icon;
-            const isBusy = busyId === item.id;
-            const isExpanded = expandedId === item.id;
-            const reqs = requirementsById[item.id];
-            const eligibility = eligibilityById[item.id];
-            const isSuspicious = item.verificationStatus === 'SUSPICIOUS';
-
-            return (
-              <article
-                key={item.id}
-                style={{
-                  backgroundColor: 'var(--surface)',
-                  borderColor: 'var(--border)',
-                }}
-                className="rounded-lg border p-5 sm:p-6 space-y-4"
-              >
-                <div className="flex flex-col lg:flex-row lg:items-start justify-between gap-4">
-                  <div className="space-y-1.5 min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded border text-xs font-mono font-bold ${badge.classes}`}
-                      >
-                        <BadgeIcon className="w-3.5 h-3.5" aria-hidden="true" />
-                        {badge.label}
-                      </span>
-                      {typeof item.authenticityScore === 'number' && (
-                        <span className="px-2.5 py-0.5 rounded border border-[var(--border)] bg-[var(--bg-subtle)] text-xs font-mono font-semibold text-[var(--ink-2)] tabular-nums">
-                          Score: {item.authenticityScore}/100
-                        </span>
-                      )}
-                      {item.fundingType && (
-                        <span className="px-2.5 py-0.5 rounded border border-[var(--border-subtle)] text-xs font-mono text-[var(--ink-muted)]">
-                          {item.fundingType}
-                        </span>
-                      )}
-                    </div>
-
-                    <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
-                      {item.title}
-                    </h2>
-
-                    <div className="flex flex-wrap items-center gap-3 text-xs font-mono text-[var(--ink-muted)]">
-                      <span>{item.providerName || 'External Provider'}</span>
-                      <a
-                        href={item.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[var(--accent-ink)] hover:underline break-all"
-                      >
-                        {item.url}
-                        <ExternalLink className="w-3 h-3 shrink-0" aria-hidden="true" />
-                      </a>
-                    </div>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleVerify(item)}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer disabled:opacity-50"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
-                      Verify
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleExtractRequirements(item)}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer disabled:opacity-50"
-                    >
-                      <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
-                      Requirements
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      onClick={() => void handleCheckEligibility(item)}
-                      className="inline-flex items-center gap-1.5 min-h-[38px] px-3 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer disabled:opacity-50"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-                      Eligibility
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={isBusy || isSuspicious}
-                      onClick={() => void handleStartApplication(item)}
-                      style={
-                        isSuspicious
-                          ? undefined
-                          : {
-                              backgroundColor: 'var(--primary)',
-                              color: 'var(--on-primary)',
-                            }
-                      }
-                      className={`inline-flex items-center gap-1.5 min-h-[38px] px-4 rounded-md text-xs font-bold transition-opacity ${
-                        isSuspicious
-                          ? 'border border-red-600/35 bg-red-600/10 text-red-700 dark:text-red-300 cursor-not-allowed'
-                          : 'cursor-pointer hover:opacity-90 disabled:opacity-50'
-                      }`}
-                    >
-                      {isSuspicious ? 'Blocked' : 'Start AI Application'}
-                      {!isSuspicious && (
-                        <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-[var(--border-subtle)] flex items-center justify-between">
-                  <button
-                    type="button"
-                    onClick={() => void handleToggleDetails(item)}
-                    className="text-xs font-mono font-semibold text-[var(--accent-ink)] hover:underline cursor-pointer"
-                  >
-                    {isExpanded ? 'Hide requirements & match details' : 'Show requirements & match details'}
-                  </button>
-                  {isBusy && (
-                    <span className="inline-flex items-center gap-1.5 text-xs font-mono text-[var(--ink-muted)]">
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                      Processing…
-                    </span>
-                  )}
-                </div>
-
-                {isExpanded && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2">
-                    <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-2">
-                      <p className="font-mono text-xs font-bold text-[var(--ink)]">
-                        Extracted Requirements
-                      </p>
-                      {!reqs || reqs.length === 0 ? (
-                        <p className="text-xs text-[var(--ink-muted)]">
-                          Click &ldquo;Requirements&rdquo; above to extract portal criteria.
-                        </p>
-                      ) : (
-                        <ul className="space-y-1.5 text-xs text-[var(--ink-2)]">
-                          {reqs.map((r) => (
-                            <li key={r.id}>
-                              • <strong className="text-[var(--ink)]">{r.title}</strong>
-                              {r.isMandatory ? ' (Mandatory)' : ''}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </div>
-
-                    <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-2">
-                      <p className="font-mono text-xs font-bold text-[var(--ink)]">
-                        Eligibility Match
-                      </p>
-                      {!eligibility ? (
-                        <p className="text-xs text-[var(--ink-muted)]">
-                          Click &ldquo;Eligibility&rdquo; above to score this portal against your applicant profile.
-                        </p>
-                      ) : (
-                        <div className="space-y-1.5 text-xs text-[var(--ink-2)]">
-                          <p className="font-mono font-bold text-[var(--accent-ink)]">
-                            Score: {eligibility.overallScore ?? '—'}% · {eligibility.status || 'EVALUATED'}
-                          </p>
-                          {eligibility.summary && <p>{eligibility.summary}</p>}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </article>
-            );
-          })}
-        </div>
-      )}
+      </div>
     </div>
   );
 }
 
 export default function ScholarshipsPage() {
-  return (
-    <Suspense
-      fallback={
-        <div className="py-12 text-center text-sm font-mono text-[var(--ink-muted)]">
-          Loading scholarships workspace…
-        </div>
-      }
-    >
-      <ScholarshipsWorkspaceContent />
-    </Suspense>
-  );
+  return <Suspense fallback={<p role="status">Loading scholarships…</p>}><ScholarshipsWorkspace /></Suspense>;
 }

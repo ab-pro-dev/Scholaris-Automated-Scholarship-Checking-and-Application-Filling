@@ -1,276 +1,192 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import {
-  ArrowRight,
-  FileText,
-  RefreshCw,
-  Search,
-  SearchCheck,
+  ArrowRight, CalendarDays, CheckCircle2, CircleAlert, Clock3, FilePenLine, Plus, RefreshCw,
+  Search, ShieldAlert, ShieldCheck, ShieldQuestion,
 } from 'lucide-react';
-import { DashboardApplicationItem } from '@/lib/auth-client';
+import type { DashboardApplicationItem as Application } from '@/lib/auth-client';
 import { listApplications } from '@/lib/applications-client';
+import {
+  applicationAction, applicationStatuses, deadlineDay, compareDeadlines, matchesStatus, statusLabel,
+} from '@/lib/dashboard-actions';
+import './tracker.css';
 
-function getStatusBadgeClass(status: string): string {
-  switch (status) {
-    case 'SUBMITTED':
-      return 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300';
-    case 'AWAITING_APPROVAL':
-      return 'border-amber-600/35 bg-amber-600/10 text-amber-800 dark:text-amber-300';
-    case 'FAILED':
-      return 'border-red-600/35 bg-red-600/10 text-red-700 dark:text-red-300';
-    default:
-      return 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--ink-2)]';
-  }
+const groups = [
+  ['ALL', 'All'], ['ACTIVE', 'In progress'], ['AWAITING_APPROVAL', 'Awaiting approval'], ['SUBMITTED', 'Submitted'],
+] as const;
+
+function DateInfo({ item, today }: { item: Application; today: number }) {
+  const submitted = item.status === 'SUBMITTED';
+  const day = deadlineDay(submitted ? item.updatedAt : item.scholarship?.deadline);
+  if (day === null) return submitted ? null : <span>No deadline listed</span>;
+  const date = new Date(day * 86400000);
+  const days = day - today;
+  const label = submitted ? 'Updated' : days < 0 ? 'Deadline passed' : days === 0 ? 'Due today'
+    : days === 1 ? 'Due tomorrow' : days <= 7 ? `Due in ${days} days` : 'Due';
+  return (
+    <span className={`inline-flex items-center gap-1.5 ${!submitted && days <= 7 ? 'text-[var(--accent-ink)]' : ''}`}>
+      <CalendarDays size={15} aria-hidden="true" />
+      <time dateTime={date.toISOString().slice(0, 10)}>
+        {label}{!submitted && days <= 7 ? ' · ' : ' '}{date.toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
+      </time>
+    </span>
+  );
+}
+
+const guidance: Partial<Record<string, string>> = {
+  SUBMISSION_FAILED: 'Confirm the outcome with the provider before trying again.',
+  REQUIRES_MANUAL_ACTION: 'Follow the provider’s instructions to continue.',
+  SUBMITTING: 'Wait for confirmation before taking further action.',
+  PREPARING: 'Refresh later to check your draft.',
+};
+
+function ApplicationRow({ item, today }: { item: Application; today: number }) {
+  const { scholarship, status, completionPercentage: percent, unresolvedMissingCount: missing } = item;
+  const blocked = scholarship?.verificationStatus === 'SUSPICIOUS';
+  const verified = scholarship?.verificationStatus === 'VERIFIED';
+  const submitted = status === 'SUBMITTED';
+  const action = applicationAction(item);
+  const title = scholarship?.title || 'Scholarship application';
+  const provider = scholarship?.providerName || scholarship?.provider;
+  const failed = status === 'SUBMISSION_FAILED';
+  const needsInput = status === 'WAITING_FOR_INPUT' || status === 'REQUIRES_MANUAL_ACTION';
+  const StatusIcon = blocked ? ShieldAlert : submitted ? CheckCircle2 : failed || needsInput ? CircleAlert
+    : action ? FilePenLine : Clock3;
+  const color = blocked || failed ? 'text-red-800 dark:text-red-300'
+    : submitted ? 'text-emerald-800 dark:text-emerald-300' : action ? 'text-[var(--accent-ink)]' : 'text-[var(--ink-2)]';
+  const showMatch = action && !failed && typeof percent === 'number' && percent > 0 && percent <= 100;
+  const button = action?.button ?? (submitted ? 'View details' : 'View status');
+  return (
+    <li className="tracker-row">
+      <div className="min-w-0">
+        <h2 className="text-xl font-bold tracking-tight">{title}</h2>
+        {provider && <p className="mt-1 text-[var(--ink-2)]">{provider}</p>}
+        {!blocked && <div className="tracker-meta">
+          <DateInfo item={item} today={today} />
+          <span className="inline-flex items-center gap-1.5">
+            {verified ? <ShieldCheck size={16} aria-hidden="true" /> : <ShieldQuestion size={16} aria-hidden="true" />}
+            {verified ? 'Source verified' : scholarship?.verificationStatus === 'UNCERTAIN' ? 'Source needs review' : 'Source not checked'}
+          </span>
+        </div>}
+      </div>
+      <div className="min-w-0">
+        <p className={`font-bold flex items-center gap-2 ${color}`}><StatusIcon size={18} aria-hidden="true" />{statusLabel(item)}</p>
+        {blocked ? (
+          <p className="tracker-note">Application actions are blocked. Check the source before sharing information.</p>
+        ) : (
+          <>
+            {Object.hasOwn(guidance, status) && <p className="tracker-note">{guidance[status]}</p>}
+            {!submitted && !!missing && missing > 0 && (
+              <p className="tracker-note">{missing} {missing === 1 ? 'missing item' : 'missing items'}</p>
+            )}
+            {showMatch && (
+              <div className="tracker-match">
+                <span aria-hidden="true"><span style={{ width: `${percent}%` }} /></span>
+                {percent}% of fields matched
+              </div>
+            )}
+          </>
+        )}
+      </div>
+      <Link href={blocked ? '/scholarships' : `/applications/${encodeURIComponent(item.id)}/review`}
+        prefetch={false} className="tracker-link">
+        {blocked ? 'Check sources' : button}<span className="sr-only"> for {title}</span><ArrowRight size={17} aria-hidden="true" />
+      </Link>
+    </li>
+  );
 }
 
 export default function ApplicationsTrackerPage() {
-  const [applications, setApplications] = useState<DashboardApplicationItem[]>([]);
+  const [items, setItems] = useState<Application[]>([]);
   const [loading, setLoading] = useState(true);
-  const [errorMessage, setErrorMessage] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState('ALL');
-
-  const loadApps = async () => {
-    setLoading(true);
-    try {
-      const items = await listApplications();
-      setApplications(Array.isArray(items) ? items : []);
-      setErrorMessage('');
-    } catch (err) {
-      setErrorMessage(
-        err instanceof Error ? err.message : 'Unable to load applications.'
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [failed, setFailed] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('ALL');
+  const [order, setOrder] = useState('recent');
 
   useEffect(() => {
-    void loadApps();
-  }, []);
-
-  const counts = useMemo(() => {
-    const total = applications.length;
-    const awaiting = applications.filter(
-      (a) => a.status === 'AWAITING_APPROVAL'
-    ).length;
-    const submitted = applications.filter((a) => a.status === 'SUBMITTED').length;
-    const active = total - submitted;
-    return { total, active, awaiting, submitted };
-  }, [applications]);
-
-  const filtered = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return applications.filter((app) => {
-      if (statusFilter !== 'ALL' && app.status !== statusFilter) {
-        return false;
-      }
-      if (!q) return true;
-      const title = app.scholarship?.title?.toLowerCase() || '';
-      const provider = app.scholarship?.provider?.toLowerCase() || '';
-      return title.includes(q) || provider.includes(q);
+    let active = true;
+    setLoading(true);
+    setFailed(false);
+    listApplications().then(data => {
+      if (!Array.isArray(data)) throw new Error('Invalid application list');
+      if (active) setItems(data);
+    }).catch(() => {
+      if (active) setFailed(true);
+    }).finally(() => {
+      if (active) setLoading(false);
     });
-  }, [applications, searchQuery, statusFilter]);
+    return () => { active = false; };
+  }, [attempt]);
+
+  const today = Math.floor(Date.now() / 86400000);
+  const term = search.trim().toLowerCase();
+  const visible = items.filter(item => {
+    if (!matchesStatus(item, filter)) return false;
+    const scholarship = item.scholarship;
+    return !term || [scholarship?.title, scholarship?.providerName, scholarship?.provider]
+      .some(value => value?.toLowerCase().includes(term));
+  });
+  if (order === 'deadline') visible.sort((a, b) => compareDeadlines(a, b, today));
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[var(--border)]">
-        <div className="space-y-1">
-          <p className="font-mono text-xs font-semibold uppercase tracking-widest text-[var(--accent-ink)]">
-            Auto-Fill & Submission Pipeline
-          </p>
-          <h1 className="font-serif text-3xl font-bold tracking-tight text-[var(--ink)]">
-            Applications Tracker
-          </h1>
-          <p className="text-sm text-[var(--ink-2)]">
-            Inspect mapped portal fields, resolve missing prompts, and sign explicit consent before any submission runs.
-          </p>
+    <div className="tracker">
+      <header className="flex flex-wrap items-center justify-between gap-5">
+        <div>
+          <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-[-.04em]">Applications</h1>
+          <p className="mt-3 sm:text-lg text-[var(--ink-2)]">Track deadlines, review drafts and see what needs your attention.</p>
         </div>
-
-        <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => void loadApps()}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs font-mono font-semibold text-[var(--ink-2)] hover:text-[var(--ink)] cursor-pointer"
-          >
-            <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-            Refresh
+        <Link className="tracker-new" href="/scholarships" prefetch={false}><Plus size={19} aria-hidden="true" />New application</Link>
+      </header>
+      {loading ? <p role="status" className="mt-10">Loading applications…</p> : failed ? (
+        <div role="alert" className="mt-10">
+          <p>We couldn’t load your applications. Check your connection and try again.</p>
+          <button className="tracker-control mt-4" onClick={() => setAttempt(n => n + 1)}>Try again</button>
+        </div>
+      ) : !items.length ? (
+        <section className="mt-10 border-t border-[var(--border)] pt-8">
+          <h2 className="text-2xl font-bold">No applications yet</h2>
+          <p className="mt-2 text-[var(--ink-2)]">Check a scholarship source and start a draft. You’ll review it before any submission.</p>
+          <Link className="orbit-link" href="/scholarships">Browse scholarships <ArrowRight size={18} /></Link>
+        </section>
+      ) : <>
+        <div className="tracker-groups" role="group" aria-label="Application totals">
+          {groups.map(([key, label]) => (
+            <button key={key} aria-pressed={filter === key} onClick={() => setFilter(key)}>
+              {label} <span>{items.filter(item => matchesStatus(item, key)).length}</span>
+            </button>
+          ))}
+        </div>
+        <div className="tracker-tools">
+          <label className="tracker-control tracker-search">
+            <Search size={18} aria-hidden="true" />
+            <input type="search" aria-label="Search applications" placeholder="Scholarship or provider" value={search}
+              onChange={event => setSearch(event.target.value)} />
+          </label>
+          <select className="tracker-control" aria-label="Filter by status" value={filter} onChange={e => setFilter(e.target.value)}>
+            <option value="ALL">All statuses</option>
+            <option value="ACTIVE">In progress</option>
+            {applicationStatuses.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+            <option value="BLOCKED">Suspicious link</option>
+          </select>
+          <select className="tracker-control" aria-label="Sort applications" value={order} onChange={e => setOrder(e.target.value)}>
+            <option value="recent">Recently updated</option>
+            <option value="deadline">Next deadline</option>
+          </select>
+          <button className="tracker-control" aria-label="Refresh applications" onClick={() => setAttempt(n => n + 1)}>
+            <RefreshCw size={18} aria-hidden="true" />
           </button>
-          <Link
-            href="/scholarships"
-            prefetch={false}
-            style={{
-              backgroundColor: 'var(--primary)',
-              color: 'var(--on-primary)',
-            }}
-            className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-md text-xs font-bold hover:opacity-90"
-          >
-            <SearchCheck className="w-3.5 h-3.5" aria-hidden="true" />
-            New Application
-          </Link>
         </div>
-      </div>
-
-      {/* KPI Strip */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        {[
-          { label: 'TOTAL', value: counts.total },
-          { label: 'IN PROGRESS', value: counts.active },
-          { label: 'AWAITING CONSENT', value: counts.awaiting },
-          { label: 'SUBMITTED', value: counts.submitted },
-        ].map((kpi) => (
-          <div
-            key={kpi.label}
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
-            }}
-            className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-4 space-y-1"
-          >
-            <p className="text-[11px] font-mono font-semibold text-[var(--ink-muted)]">
-              {kpi.label}
-            </p>
-            <p className="font-serif text-2xl font-bold text-[var(--ink)] tabular-nums">
-              {loading ? '—' : kpi.value}
-            </p>
-          </div>
-        ))}
-      </div>
-
-      {/* Filter Bar */}
-      <div className="flex flex-col sm:flex-row gap-3">
-        <div className="relative flex-1">
-          <Search
-            className="w-4 h-4 text-[var(--ink-muted)] absolute left-3.5 top-1/2 -translate-y-1/2"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by scholarship or provider…"
-            aria-label="Search applications"
-            style={{
-              backgroundColor: 'var(--surface)',
-              borderColor: 'var(--border)',
-              color: 'var(--ink)',
-            }}
-            className="w-full min-h-[42px] pl-10 pr-4 rounded-md border text-sm placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-          />
-        </div>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value)}
-          aria-label="Filter by status"
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-            color: 'var(--ink)',
-          }}
-          className="min-h-[42px] px-3.5 rounded-md border text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[var(--accent)]"
-        >
-          <option value="ALL">All Statuses</option>
-          <option value="DRAFT">Draft</option>
-          <option value="AWAITING_APPROVAL">Awaiting Approval</option>
-          <option value="SUBMITTED">Submitted</option>
-        </select>
-      </div>
-
-      {errorMessage && (
-        <p
-          role="alert"
-          className="rounded-md border border-red-600/40 bg-red-600/10 px-4 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300"
-        >
-          {errorMessage}
-        </p>
-      )}
-
-      {/* Applications Ledger */}
-      <section
-        style={{
-          backgroundColor: 'var(--surface)',
-          borderColor: 'var(--border)',
-        }}
-        className="rounded-lg border overflow-hidden"
-      >
-        {loading ? (
-          <div className="p-8 text-center text-sm font-mono text-[var(--ink-muted)]">
-            Loading applications…
-          </div>
-        ) : filtered.length === 0 ? (
-          <div className="p-10 text-center space-y-3">
-            <FileText className="w-8 h-8 mx-auto text-[var(--ink-muted)]" aria-hidden="true" />
-            <p className="font-serif text-lg font-bold text-[var(--ink)]">
-              No matching applications
-            </p>
-            <p className="text-sm text-[var(--ink-2)] max-w-md mx-auto">
-              Analyze a scholarship URL in the Scholarships Workspace to start an automated application draft.
-            </p>
-            <Link
-              href="/scholarships"
-              prefetch={false}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-4 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)]"
-            >
-              Go to Scholarships
-              <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-            </Link>
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {filtered.map((app) => (
-              <div
-                key={app.id}
-                className="p-5 sm:p-6 flex flex-col md:flex-row md:items-center justify-between gap-4"
-              >
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span
-                      className={`px-2.5 py-0.5 rounded border text-[11px] font-mono font-bold ${getStatusBadgeClass(
-                        app.status
-                      )}`}
-                    >
-                      {app.status}
-                    </span>
-                    {typeof app.unresolvedMissingCount === 'number' &&
-                      app.unresolvedMissingCount > 0 && (
-                        <span className="px-2.5 py-0.5 rounded border border-amber-600/35 bg-amber-600/10 text-amber-800 dark:text-amber-300 text-[11px] font-mono font-bold">
-                          {app.unresolvedMissingCount} Missing Info
-                        </span>
-                      )}
-                  </div>
-
-                  <h2 className="font-serif text-lg font-bold text-[var(--ink)]">
-                    {app.scholarship?.title || 'Scholarship Application'}
-                  </h2>
-
-                  <p className="text-xs font-mono text-[var(--ink-muted)]">
-                    {app.scholarship?.provider || 'External Portal'}
-                    {typeof app.completionPercentage === 'number'
-                      ? ` · ${app.completionPercentage}% complete`
-                      : ''}
-                  </p>
-                </div>
-
-                <Link
-                  href={`/applications/${app.id}/review`}
-                  prefetch={false}
-                  style={{
-                    backgroundColor: 'var(--primary)',
-                    color: 'var(--on-primary)',
-                  }}
-                  className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-md text-xs font-bold hover:opacity-90 shrink-0"
-                >
-                  Review & Sign
-                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-                </Link>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
+        <p role="status" className="sr-only">{visible.length} applications shown</p>
+        {visible.length ? <ul>{visible.map(item => <ApplicationRow key={item.id} item={item} today={today} />)}</ul>
+          : <div className="mt-8">
+            <h2 className="text-xl font-bold">No matching applications</h2>
+            <button className="orbit-link" onClick={() => { setSearch(''); setFilter('ALL'); }}>Clear filters</button>
+          </div>}
+      </>}
     </div>
   );
 }

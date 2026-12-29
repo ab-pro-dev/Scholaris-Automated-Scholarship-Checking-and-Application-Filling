@@ -7,10 +7,8 @@ import { PortalViewer } from '@/components/portal-viewer';
 import { useParams } from 'next/navigation';
 import {
   ArrowLeft,
-  CheckCircle2,
   Loader2,
   Lock,
-  Save,
   Send,
   Sparkles,
 } from 'lucide-react';
@@ -31,23 +29,16 @@ import {
   updateFieldMapping,
 } from '@/lib/applications-client';
 
-function getSourceBadgeClass(source?: string | null): string {
-  switch (source) {
-    case 'PROFILE':
-      return 'border-emerald-600/35 bg-emerald-600/10 text-emerald-700 dark:text-emerald-300';
-    case 'DOCUMENT':
-      return 'border-sky-600/35 bg-sky-600/10 text-sky-700 dark:text-sky-300';
-    case 'AI_DRAFT':
-      return 'border-amber-600/35 bg-amber-600/10 text-amber-800 dark:text-amber-300';
-    default:
-      return 'border-[var(--border)] bg-[var(--bg-subtle)] text-[var(--ink-2)]';
-  }
-}
+import { statusLabel } from '@/lib/dashboard-actions';
+import { Answer, DocumentList, useReviewFiles } from './answers';
+import './review.css';
 
 export default function ApplicationReviewPage() {
-  const params = useParams<{ id: string }>();
-  const applicationId = params?.id || '';
+  const { id } = useParams<{ id: string }>();
+  return <Review key={id} applicationId={id} />;
+}
 
+function Review({ applicationId }: { applicationId: string }) {
   const [review, setReview] = useState<ApplicationReviewData | null>(null);
   const [submissionStatus, setSubmissionStatus] =
     useState<SubmissionStatusData | null>(null);
@@ -67,31 +58,33 @@ export default function ApplicationReviewPage() {
   >('ACADEMIC');
   const [essayWordLimit, setEssayWordLimit] = useState('350');
   const [essayOutput, setEssayOutput] = useState('');
+  const [essayOpen, setEssayOpen] = useState(false);
 
   // Consent gate
   const [consentChecked, setConsentChecked] = useState(false);
   const [consentSignature, setConsentSignature] = useState('');
 
-  const loadReview = useCallback(async ({ preserveDrafts = false } = {}) => {
+  const [imageReady, setImageReady] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const fields = (review?.sections ?? []).flatMap(section => section.fields);
+  const missing = review?.unresolvedMissingItems ?? [];
+  const needsFiles = fields.some(f => f.fieldType === 'FILE') || missing.some(m => m.category === 'DOCUMENT_UPLOAD');
+  const vault = useReviewFiles(needsFiles);
+
+  const loadReview = useCallback(async () => {
     if (!applicationId) return;
     setLoading(true);
     try {
       const data = await getApplicationReview(applicationId);
+      if (data.applicationId !== applicationId) throw new Error('Could not verify this application.');
       setReview(data);
-
-      const allFields = (data.sections || []).flatMap((s) => s.fields || []);
-      const nextFieldDrafts: Record<string, string> = {};
-      for (const f of allFields) {
-        nextFieldDrafts[f.fieldId] = f.mappedValue || '';
-      }
-      if (!preserveDrafts) setFieldDrafts(nextFieldDrafts);
-
-      const nextMissingDrafts: Record<string, string> = {};
-      for (const m of data.unresolvedMissingItems || []) {
-        nextMissingDrafts[m.id] = m.userResponse || '';
-      }
-      if (!preserveDrafts) setMissingDrafts(nextMissingDrafts);
-
+      setLoadFailed(false);
+      setConsentChecked(false);
+      setConsentSignature('');
+      setImageReady(false);
+      setImageFailed(false);
+      setSubmissionStatus(null);
       try {
         const sub = await getApplicationSubmissionStatus(applicationId);
         setSubmissionStatus(sub);
@@ -101,6 +94,7 @@ export default function ApplicationReviewPage() {
 
       setErrorMessage('');
     } catch (err) {
+      setLoadFailed(true);
       setErrorMessage(
         err instanceof Error ? err.message : 'Unable to load application review.'
       );
@@ -156,7 +150,7 @@ export default function ApplicationReviewPage() {
       setExpiredSignature(approvedAt);
       // The server disables signing while approval is fresh. Recheck the
       // preview and eligibility instead of enabling consent from a timer.
-      void loadReview({ preserveDrafts: true });
+      void loadReview();
     }, delay + 1);
     return () => window.clearTimeout(timer);
   }, [applicationId, approvedAt, busyAction, expiredSignature, loadReview, review]);
@@ -176,7 +170,12 @@ export default function ApplicationReviewPage() {
     }
   };
 
+  useEffect(() => {
+    if (errorMessage) document.getElementById('review-error')?.focus();
+  }, [errorMessage]);
+
   const handleRunMatch = async () => {
+    if (!editable || busy || unsaved) return;
     setBusyAction('match');
     setStatusMessage('');
     setErrorMessage('');
@@ -202,8 +201,9 @@ export default function ApplicationReviewPage() {
         fieldId,
         mappedValue: fieldDrafts[fieldId] ?? '',
       });
+      discard(setFieldDrafts, fieldId);
       await loadReview();
-      setStatusMessage('Field value updated.');
+      setStatusMessage('Answer saved.');
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Failed to update field.'
@@ -213,8 +213,8 @@ export default function ApplicationReviewPage() {
     }
   };
 
-  const handleResolveMissing = async (infoId: string) => {
-    const response = (missingDrafts[infoId] || '').trim();
+  const handleResolveMissing = async (infoId: string, value: string) => {
+    const response = value.trim();
     if (!response) {
       setErrorMessage('Please enter a response before saving.');
       return;
@@ -224,6 +224,7 @@ export default function ApplicationReviewPage() {
     setErrorMessage('');
     try {
       await resolveMissingInfoItem(applicationId, infoId, response);
+      discard(setMissingDrafts, infoId);
       await loadReview();
       setStatusMessage('Missing information resolved.');
     } catch (err) {
@@ -241,6 +242,7 @@ export default function ApplicationReviewPage() {
       setErrorMessage('Please enter an essay prompt (at least 5 characters).');
       return;
     }
+    if (essayOutput && !window.confirm('Replace your current essay draft? Any edits to it will be lost.')) return;
     setBusyAction('essay');
     setStatusMessage('');
     setErrorMessage('');
@@ -250,10 +252,9 @@ export default function ApplicationReviewPage() {
         targetTone: essayTone,
         wordLimit: essayWordLimit ? Number(essayWordLimit) : undefined,
       });
-      setEssayOutput(
-        result.draft || result.content || result.essay || JSON.stringify(result)
-      );
-      setStatusMessage('AI essay draft generated from your verified profile.');
+      if (!result.essayDraft?.trim()) throw new Error('No draft returned. Try again.');
+      setEssayOutput(result.essayDraft);
+      setStatusMessage('Draft ready. Check the facts before using it.');
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Failed to generate essay draft.'
@@ -264,6 +265,7 @@ export default function ApplicationReviewPage() {
   };
 
   const handlePreview = async () => {
+    if (!canPreview) return;
     setBusyAction('preview');
     setStatusMessage('');
     setErrorMessage('');
@@ -281,6 +283,7 @@ export default function ApplicationReviewPage() {
 
   const handleApprove = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canSign) return;
     if (!consentChecked || consentSignature.trim().length < 3) {
       setErrorMessage(
         'Check the consent box and enter your full name signature to authorize.'
@@ -306,6 +309,7 @@ export default function ApplicationReviewPage() {
   };
 
   const handleSubmit = async () => {
+    if (!canSubmit || !approvedAt || !isSubmissionApprovalFresh(approvedAt)) return;
     setBusyAction('submit');
     setStatusMessage('');
     setErrorMessage('');
@@ -323,16 +327,25 @@ export default function ApplicationReviewPage() {
     }
   };
 
+  type Setter = React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  function discard(set: Setter, id: string) {
+    set(current => {
+      const next = { ...current };
+      delete next[id];
+      return next;
+    });
+  }
+
   if (loading) {
     return (
-      <div className="py-16 flex items-center justify-center gap-2 text-sm font-mono text-[var(--ink-muted)]">
+      <div role="status" className="py-16 flex items-center justify-center gap-2 text-sm text-[var(--ink-muted)]">
         <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" aria-hidden="true" />
         Loading application review…
       </div>
     );
   }
 
-  if (!review) {
+  if (!review || loadFailed) {
     return (
       <div className="space-y-4">
         <Link
@@ -343,9 +356,10 @@ export default function ApplicationReviewPage() {
           <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
           Back to Applications
         </Link>
-        <p className="rounded-md border border-red-600/40 bg-red-600/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
+        <p role="alert" className="rounded-md border border-red-600/40 bg-red-600/10 px-4 py-3 text-sm text-red-700 dark:text-red-300">
           {errorMessage || 'Application not found.'}
         </p>
+        <button className="orbit-link" onClick={() => loadReview()}>Try again</button>
       </div>
     );
   }
@@ -353,8 +367,8 @@ export default function ApplicationReviewPage() {
   if (review.handoff && review.applicationId === applicationId) {
     const handoff = review.handoff;
     return (
-      <section className="max-w-xl space-y-4">
-        <h1 className="font-serif text-3xl font-bold">Read the application form?</h1>
+      <section className="review-box max-w-xl mx-auto space-y-4">
+        <h1 className="tracking-tight text-3xl font-bold">Read the application form?</h1>
         <p className="break-words">{review.scholarship?.title} · {handoff.origin}</p>
         <p className="leading-relaxed text-[var(--ink-2)]">
           The private browser is paused. Scholaris can read the field names, types and requirements once,
@@ -373,7 +387,7 @@ export default function ApplicationReviewPage() {
             setErrorMessage('We couldn’t confirm the result. Refresh the status before continuing.');
           } finally { setBusyAction(''); }
         }} className={`min-h-[44px] rounded-md px-4 font-semibold disabled:opacity-50 ${action === 'read'
-          ? 'bg-[var(--primary)] text-[var(--on-primary)]' : 'border border-[var(--border)]'}`}>
+          ? 'bg-[var(--accent)] text-[var(--on-accent)]' : 'border border-[var(--border)]'}`}>
           {action === 'read' ? (busyAction === 'read' ? 'Reading form…' : 'Read form fields once')
             : (busyAction === 'decline' ? 'Closing…' : 'Close without reading')}
         </button>
@@ -390,11 +404,11 @@ export default function ApplicationReviewPage() {
       (review.status === 'REQUIRES_MANUAL_ACTION' && review.summary.totalFieldsCount === 0)) {
     const preparing = review.status === 'PREPARING';
     return (
-      <section className="max-w-2xl space-y-4">
+      <section className="review-box max-w-2xl mx-auto space-y-4">
         <Link href="/applications" className="inline-flex items-center gap-2 text-sm underline">
           <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to Applications
         </Link>
-        <h1 className="font-serif text-3xl font-bold">{review.scholarship?.title}</h1>
+        <h1 className="tracking-tight text-3xl font-bold">{review.scholarship?.title}</h1>
         <p role="status" className="text-sm leading-relaxed text-[var(--ink-2)]">
           {review.fillStatus === 'QUEUED'
             ? 'Your preview is queued. You can return later to check its progress.'
@@ -415,7 +429,7 @@ export default function ApplicationReviewPage() {
         {review.portalUrl && (
           <div className="space-y-3">
             <a href={review.portalUrl} target="_blank" rel="noopener noreferrer"
-              className="inline-flex min-h-[44px] items-center rounded-md bg-[var(--primary)] px-4 text-sm font-semibold text-[var(--on-primary)]">
+              className="inline-flex min-h-[44px] items-center rounded-md bg-[var(--accent)] px-4 text-sm font-semibold text-[var(--on-accent)]">
               Open scholarship portal (new tab)
             </a>
             {review.pausedSessionId && (
@@ -442,474 +456,184 @@ export default function ApplicationReviewPage() {
 
   const awaiting = review.status === 'AWAITING_APPROVAL';
   const isApproved = awaiting && review.previewJobId && approvedAt && expiredSignature !== approvedAt && isSubmissionApprovalFresh(approvedAt);
-  const canRenew = awaiting && !isApproved && review.summary.unresolvedCount === 0;
+  const canRenew = awaiting && approvedAt && !isApproved && review.summary.unresolvedCount === 0;
   const isSubmitted = review.status === 'SUBMITTED';
   const screenshotUrl = review.fillStatus === 'COMPLETED' ? review.previewScreenshotUrl : null;
-  const allMappedFields = (review.sections || []).flatMap((s) => s.fields || []);
-  const unsaved = allMappedFields.some(field =>
-    (fieldDrafts[field.fieldId] ?? '') !== (field.mappedValue ?? ''));
-  const ready = (review.status === 'READY_FOR_REVIEW' || (awaiting && !review.previewJobId)) && !review.summary.unresolvedCount;
-  const canPreview = ready && !unsaved && allMappedFields.some(field => field.mappedValue?.trim()) &&
-    allMappedFields.every(field => !field.isRequired || field.mappedValue?.trim());
+  const editable = ['DRAFT', 'WAITING_FOR_INPUT', 'READY_FOR_REVIEW'].includes(review.status);
+  const busy = Boolean(busyAction);
+  const unresolved = Math.max(missing.length, review.summary.unresolvedCount);
+  const unsaved = fields.some(f => (fieldDrafts[f.fieldId] ?? f.mappedValue ?? '') !== (f.mappedValue ?? ''))
+    || missing.some(m => missingDrafts[m.id] !== undefined &&
+      missingDrafts[m.id] !== (fields.find(f => f.fieldId === m.fieldId)?.mappedValue ?? ''));
+  const documentIds = fields.filter(f => f.fieldType === 'FILE' && f.mappedValue).map(f => f.mappedValue);
+  const selectedFiles = [...(review.attachedDocuments ?? []), ...vault.files.filter(f => documentIds.includes(f.id))];
+  const documents = [...new Map(selectedFiles.map(f => [f.id, f])).values()];
+  const fileUnavailable = documentIds.some(id => vault.state !== 'ready' || !vault.files.some(f => f.id === id));
+  const ready = (review.status === 'READY_FOR_REVIEW' || (awaiting && !review.previewJobId)) && !unresolved;
+  const saved = !busy && !unsaved && !unresolved && !fileUnavailable;
+  const canPreview = ready && saved && fields.some(f => f.mappedValue?.trim()) &&
+    fields.every(f => !f.isRequired || f.mappedValue?.trim());
+  const currentPreview = !!review.previewJobId && !!screenshotUrl && imageReady && !imageFailed;
+  const canSign = saved && currentPreview && !isApproved && (ready || awaiting) && review.summary.canAuthorizeSubmission;
+  const canSubmit = saved && currentPreview && !!isApproved;
+  const missingFields = new Set(missing.map(m => m.fieldId));
+  const scholarship = review.scholarship;
+  const total = review.summary.totalFieldsCount ?? fields.length;
+  const filled = review.summary.filledFieldsCount ?? fields.filter(f => f.mappedValue).length;
+  const deadline = scholarship?.deadline && new Date(scholarship.deadline);
+  const summary = statusLabel(review);
+
+  function edit(set: Setter, key: string, value: string) {
+    set(current => ({ ...current, [key]: value }));
+    setConsentChecked(false);
+    setConsentSignature('');
+    setStatusMessage('');
+    setErrorMessage('');
+  }
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-5 border-b border-[var(--border)]">
-        <div className="space-y-2">
-          <Link
-            href="/applications"
-            prefetch={false}
-            className="inline-flex items-center gap-1.5 text-xs font-mono font-semibold text-[var(--ink-muted)] hover:text-[var(--ink)]"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" aria-hidden="true" />
-            Back to Applications
-          </Link>
-          <h1 className="font-serif text-3xl font-bold tracking-tight text-[var(--ink)]">
-            {review.scholarship?.title || 'Application Review'}
-          </h1>
-          <p className="text-xs font-mono text-[var(--ink-muted)]">
-            Status: {review.status} · Unresolved Mandatory Items: {review.summary?.unresolvedCount ?? 0}
-          </p>
+    <div className="review-workspace">
+      <Link className="review-text" href="/applications"><ArrowLeft size={17} /> Back to applications</Link>
+      <header className="review-header">
+        <div className="min-w-0">
+          <h1 className="text-3xl sm:text-5xl font-bold tracking-[-.035em]">{scholarship?.title || 'Application review'}</h1>
+          <p className="mt-3 text-[var(--ink-2)]">{[scholarship?.providerName, deadline && Number.isFinite(deadline.getTime()) &&
+            'Due ' + deadline.toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })].filter(Boolean).join(' · ')}</p>
         </div>
+        <button className="review-button" disabled={busy} onClick={() => loadReview()}>Refresh status</button>
+      </header>
 
-        <button
-          type="button"
-          disabled={Boolean(busyAction) || !allMappedFields.length ||
-            !['DRAFT', 'WAITING_FOR_INPUT', 'READY_FOR_REVIEW'].includes(review.status)}
-          onClick={() => void handleRunMatch()}
-          style={{
-            backgroundColor: 'var(--primary)',
-            color: 'var(--on-primary)',
-          }}
-          className="inline-flex items-center justify-center gap-2 min-h-[42px] px-4 rounded-md text-xs font-bold cursor-pointer hover:opacity-90 disabled:opacity-50 shrink-0"
-        >
-          {busyAction === 'match' ? (
-            <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />
-          ) : (
-            <Sparkles className="w-4 h-4" aria-hidden="true" />
-          )}
-          Run AI Field Match
-        </button>
-      </div>
-
-      {review.status === 'SUBMITTING' && (
-        <p role="status" className="text-sm text-[var(--ink-2)]">
-          Checking your approved answers and documents. This page will update automatically.
-        </p>
-      )}
-      {submissionStatus?.jobStatus === 'FAILED' && review.status === 'READY_FOR_REVIEW' && !errorMessage && (
-        <p role="alert" className="rounded-md border border-amber-600/40 bg-amber-600/10 px-4 py-3 text-sm text-[var(--ink)]">
-          Submission stopped before the final click. Check the portal and refresh your preview before signing again.
-        </p>
-      )}
-      {statusMessage && (
-        <p className="rounded-md border border-emerald-600/40 bg-emerald-600/10 px-4 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 flex items-center gap-2">
-          <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-          {statusMessage}
-        </p>
-      )}
-
-      {errorMessage && (
-        <p
-          role="alert"
-          className="rounded-md border border-red-600/40 bg-red-600/10 px-4 py-2.5 text-xs font-semibold text-red-700 dark:text-red-300"
-        >
-          {errorMessage}
-        </p>
-      )}
-
-      {/* Missing Information Queue */}
-      {review.unresolvedMissingItems && review.unresolvedMissingItems.length > 0 && (
-        <section
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-          }}
-          className="rounded-lg border border-l-[3px] border-l-[var(--accent)] p-6 space-y-4"
-        >
-          <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
-            Missing Information Queue
-          </h2>
-          <div className="space-y-3">
-            {review.unresolvedMissingItems.map((item) => (
-              <div
-                key={item.id}
-                className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-4 space-y-2"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-serif text-sm font-bold text-[var(--ink)]">
-                    {item.prompt || item.fieldLabel || 'Additional Information'}
-                  </p>
-                  <span className="text-[11px] font-mono font-bold text-[var(--accent-ink)]">
-                    {item.isResolved ? 'RESOLVED' : 'MANDATORY'}
-                  </span>
-                </div>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={missingDrafts[item.id] || ''}
-                    onChange={(e) =>
-                      setMissingDrafts((prev) => ({
-                        ...prev,
-                        [item.id]: e.target.value,
-                      }))
-                    }
-                    placeholder="Enter verified value…"
-                    style={{
-                      backgroundColor: 'var(--surface)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--ink)',
-                    }}
-                    className="flex-1 min-h-[40px] px-3 rounded-md border text-sm"
-                  />
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => void handleResolveMissing(item.id)}
-                    className="inline-flex items-center justify-center gap-1.5 min-h-[40px] px-4 rounded-md border border-[var(--border)] bg-[var(--surface)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                    Save Answer
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Mapped Fields & Provenance */}
-      <section
-        style={{
-          backgroundColor: 'var(--surface)',
-          borderColor: 'var(--border)',
-        }}
-        className="rounded-lg border overflow-hidden"
-      >
-        <div className="px-6 py-4 border-b border-[var(--border-subtle)]">
-          <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
-            Mapped Portal Fields & Source Provenance
-          </h2>
-        </div>
-
-        {allMappedFields.length === 0 ? (
-          <div className="p-6 text-sm text-[var(--ink-2)]">
-            No portal fields were saved. Start this application again from Scholarships to retry extraction.
-          </div>
-        ) : (
-          <div className="divide-y divide-[var(--border-subtle)]">
-            {allMappedFields.map((field) => (
-              <div
-                key={field.fieldId}
-                className="p-5 flex flex-col lg:flex-row lg:items-center gap-3 justify-between"
-              >
-                <div className="space-y-1 min-w-[14rem]">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={`px-2 py-0.5 rounded border text-[11px] font-mono font-bold ${getSourceBadgeClass(
-                        field.sourceType
-                      )}`}
-                    >
-                      {field.sourceType || 'USER_INPUT'}
-                    </span>
-                  </div>
-                  <p className="font-serif text-sm font-bold text-[var(--ink)]">
-                    {field.label || field.fieldKey || 'Portal Field'}
-                  </p>
-                </div>
-
-                <div className="flex flex-1 gap-2">
-                  <input
-                    type="text"
-                    aria-label={field.label || field.fieldKey || 'Portal field'}
-                    value={fieldDrafts[field.fieldId] ?? ''}
-                    onChange={(e) =>
-                      setFieldDrafts((prev) => ({
-                        ...prev,
-                        [field.fieldId]: e.target.value,
-                      }))
-                    }
-                    style={{
-                      backgroundColor: 'var(--bg)',
-                      borderColor: 'var(--border)',
-                      color: 'var(--ink)',
-                    }}
-                    className="flex-1 min-h-[40px] px-3 rounded-md border text-sm"
-                  />
-                  <button
-                    type="button"
-                    disabled={Boolean(busyAction)}
-                    onClick={() => void handleSaveField(field.fieldId)}
-                    className="inline-flex items-center gap-1.5 min-h-[40px] px-3.5 rounded-md border border-[var(--border)] text-xs font-bold text-[var(--ink)] hover:border-[var(--ink)] cursor-pointer"
-                  >
-                    <Save className="w-3.5 h-3.5" aria-hidden="true" />
-                    Save
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </section>
-
-      {/* AI Essay Drafting Assistant + Portal Snapshot */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <form
-          onSubmit={handleDraftEssay}
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-          }}
-          className="rounded-lg border p-6 space-y-4"
-        >
-          <h2 className="font-serif text-xl font-bold text-[var(--ink)]">
-            AI Essay Drafting Assistant
-          </h2>
-          <div className="space-y-1.5">
-            <label
-              htmlFor="essay-prompt"
-              className="block text-xs font-mono font-semibold text-[var(--ink-2)]"
-            >
-              Portal Essay Prompt
-            </label>
-            <textarea
-              id="essay-prompt"
-              rows={3}
-              value={essayPrompt}
-              onChange={(e) => setEssayPrompt(e.target.value)}
-              placeholder="Paste the scholarship motivation or statement prompt…"
-              style={{
-                backgroundColor: 'var(--bg)',
-                borderColor: 'var(--border)',
-                color: 'var(--ink)',
-              }}
-              className="w-full p-3 rounded-md border text-sm"
-            />
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label
-                htmlFor="essay-tone"
-                className="block text-xs font-mono font-semibold text-[var(--ink-2)] mb-1"
-              >
-                Tone
-              </label>
-              <select
-                id="essay-tone"
-                value={essayTone}
-                onChange={(e) =>
-                  setEssayTone(
-                    e.target.value as
-                      | 'ACADEMIC'
-                      | 'MOTIVATIONAL'
-                      | 'PROFESSIONAL'
-                      | 'PERSONAL'
-                  )
-                }
-                style={{
-                  backgroundColor: 'var(--bg)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--ink)',
-                }}
-                className="w-full min-h-[40px] px-3 rounded-md border text-sm"
-              >
-                <option value="ACADEMIC">Academic</option>
-                <option value="MOTIVATIONAL">Motivational</option>
-                <option value="PROFESSIONAL">Professional</option>
-                <option value="PERSONAL">Personal</option>
-              </select>
-            </div>
-            <div>
-              <label
-                htmlFor="essay-words"
-                className="block text-xs font-mono font-semibold text-[var(--ink-2)] mb-1"
-              >
-                Word limit
-              </label>
-              <input
-                id="essay-words"
-                type="number"
-                min={50}
-                max={1500}
-                value={essayWordLimit}
-                onChange={(e) => setEssayWordLimit(e.target.value)}
-                style={{
-                  backgroundColor: 'var(--bg)',
-                  borderColor: 'var(--border)',
-                  color: 'var(--ink)',
-                }}
-                className="w-full min-h-[40px] px-3 rounded-md border text-sm"
-              />
-            </div>
-          </div>
-
-          <button
-            type="submit"
-            disabled={Boolean(busyAction)}
-            style={{
-              backgroundColor: 'var(--primary)',
-              color: 'var(--on-primary)',
-            }}
-            className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-md text-xs font-bold cursor-pointer hover:opacity-90"
-          >
-            <Sparkles className="w-3.5 h-3.5" aria-hidden="true" />
-            {busyAction === 'essay' ? 'Drafting…' : 'Generate AI Draft'}
-          </button>
-
-          {essayOutput && (
-            <textarea
-              rows={6}
-              value={essayOutput}
-              onChange={(e) => setEssayOutput(e.target.value)}
-              aria-label="Generated essay draft"
-              style={{
-                backgroundColor: 'var(--bg-subtle)',
-                borderColor: 'var(--border)',
-                color: 'var(--ink)',
-              }}
-              className="w-full p-3 rounded-md border text-sm leading-relaxed"
-            />
-          )}
-        </form>
-
-        {(ready || screenshotUrl) && (
-          <section className="space-y-4 rounded-lg border border-[var(--border)] bg-[var(--surface)] p-5">
-            <h2 className="font-serif text-xl font-bold text-[var(--ink)]">Form preview</h2>
-            <p className="text-sm leading-relaxed text-[var(--ink-2)]">
-              Check how your saved answers look on the form. This private preview does not save or submit anything on the portal.
-            </p>
-            {ready && (
-              <button type="button" onClick={() => void handlePreview()} disabled={!canPreview || Boolean(busyAction)}
-                className="min-h-[44px] rounded-md bg-[var(--primary)] px-4 py-2 text-sm font-semibold text-[var(--on-primary)] disabled:opacity-50">
-                {busyAction === 'preview' ? 'Requesting preview…' : review.fillStatus ? 'Refresh preview' : 'Preview filled form'}
-              </button>
-            )}
-            <p role="status" className="text-sm text-[var(--ink-2)]">
-              {unsaved ? 'Save your edits before previewing or signing.'
-                : review.fillStatus === 'FAILED' ? 'Preview failed. Check your answers and the portal, then retry.'
-                : review.fillStatus === 'STALE' ? 'This preview is out of date. Refresh it before signing.'
-                : review.fillStatus === 'COMPLETED' && !screenshotUrl ? 'Preview unavailable. Try refreshing the preview.'
-                : ready && !canPreview ? 'Save all required answers before previewing.' : ''}
-            </p>
-            {screenshotUrl && !unsaved && (
-              <div className="max-h-[70vh] overflow-auto rounded-md border border-[var(--border)]" tabIndex={0} aria-label="Filled form preview">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img src={screenshotUrl} alt="Portal form with your saved answers" className="min-w-[720px] w-full" />
-              </div>
-            )}
+      {statusMessage && <p role="status" className="review-accent mb-4">{statusMessage}</p>}
+      {errorMessage && <p id="review-error" tabIndex={-1} role="alert" className="mb-4">{errorMessage}</p>}
+      {submissionStatus?.jobStatus === 'FAILED' && review.status === 'READY_FOR_REVIEW' &&
+        <p role="alert">Submission stopped before the final click. Check the portal and refresh your preview before signing again.</p>}
+      <div className="review-layout">
+        <aside className="space-y-6">
+          <section className="review-box">
+            <h2>Application status</h2>
+            <p className="review-accent font-bold">{summary}</p>
+            <p>{filled} of {total} fields filled</p>
+            {total > 0 && <progress className="review-progress" aria-label="Fields filled" max={total} value={filled} />}
+            {unresolved > 0 && <a className="review-text" href="#missing">{unresolved} {unresolved === 1 ? 'answer needed' : 'answers needed'} ↓</a>}
+            {unsaved && <p role="status">Save or discard your edits before continuing.</p>}
+            {editable && fields.length > 0 &&
+              <button className="review-button" disabled={busy || unsaved} onClick={handleRunMatch}>
+                <Sparkles size={17} />{busyAction === 'match' ? 'Matching…' : 'Run AI Field Match'}
+              </button>}
+            <a href="#decision" className="review-text">{isSubmitted ? 'Submission details' : 'Preview and approval'} ↓</a>
           </section>
-        )}
+          <DocumentList files={documents}>
+            {needsFiles && <div>
+              {vault.state === 'failed' && <p role="alert">Couldn’t load vault documents.</p>}
+              {fileUnavailable && vault.state === 'ready' && <p role="alert">A selected document is unavailable. Check your vault before continuing.</p>}
+              <button className="review-text" disabled={busy || vault.state === 'loading'} onClick={vault.retry}>
+                {vault.state === 'loading' ? 'Loading vault files…' : 'Refresh vault files'}
+              </button>
+            </div>}
+          </DocumentList>
+        </aside>
 
-        {/* Mandatory Consent Gate */}
-        <section
-          style={{
-            backgroundColor: 'var(--surface)',
-            borderColor: 'var(--border)',
-          }}
-          className="rounded-lg border border-t-[3px] border-t-[var(--accent)] p-6 space-y-5"
-        >
-          <div className="space-y-1">
-            <h2 className="font-serif text-xl font-bold text-[var(--ink)] flex items-center gap-2">
-              <Lock className="w-4 h-4 text-[var(--accent-ink)]" aria-hidden="true" />
-              Mandatory Consent & Submission Gate
-            </h2>
-            <p className="text-xs text-[var(--ink-2)]">
-              Scholaris never submits externally without your explicit digital signature.
-            </p>
-          </div>
+        <div className="min-w-0 space-y-6">
+          {unresolved > 0 && <section id="missing" className="review-box review-needed">
+            <h2>Missing information</h2>
+            <p>Save each answer before preparing your preview.</p>
+            {missing.map(m => {
+              const field = fields.find(f => f.fieldId === m.fieldId);
+              const value = missingDrafts[m.id] ?? field?.mappedValue ?? '';
+              return <Answer key={m.id} missing={m} field={field} files={vault.files}
+                locked={!editable} busy={busy} value={value}
+                change={next => edit(setMissingDrafts, m.id, next)} save={() => handleResolveMissing(m.id, value)}
+                reset={() => discard(setMissingDrafts, m.id)} />;
+            })}
+          </section>}
 
-          {submissionStatus && (
-            <div className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-subtle)] p-3 text-xs font-mono text-[var(--ink-2)] space-y-1">
-              <p>Submission Status: {submissionStatus.status}</p>
-              {submissionStatus.confirmationCode && (
-                <p>Confirmation Code: {submissionStatus.confirmationCode}</p>
-              )}
-            </div>
-          )}
+          <section className="review-box">
+            <h2>Application answers</h2>
+            <p>{editable ? 'Check each answer and its source. Save changes one answer at a time.'
+              : awaiting ? 'Saved answers are locked for approval. Local edits cannot be saved. Discard them to return to the preview.'
+              : 'These are the saved answers for this application.'}</p>
+            {!total && <p>No form fields were found. <Link className="review-text" href="/scholarships">Return to scholarships</Link></p>}
+            {(review.sections ?? []).map((section, i) => {
+              const answers = section.fields.filter(f => !missingFields.has(f.fieldId));
+              if (!answers.length) return null;
+              return <div key={section.pageNumber ?? i}>
+                {section.name && <h3 className="mt-6 font-bold text-lg">{section.name}</h3>}
+                {answers.map(f => <Answer key={f.fieldId} field={f} files={vault.files} busy={busy}
+                  locked={!editable && !awaiting} canSave={editable}
+                  value={fieldDrafts[f.fieldId] ?? f.mappedValue ?? ''}
+                  change={value => edit(setFieldDrafts, f.fieldId, value)} save={() => handleSaveField(f.fieldId)}
+                  reset={() => discard(setFieldDrafts, f.fieldId)} />)}
+              </div>;
+            })}
+          </section>
 
-          {review.status === 'REQUIRES_MANUAL_ACTION' ? (
-            <p role="alert">Check the portal directly before trying again. Scholaris could not confirm the outcome.</p>
-          ) : isSubmitted || review.status === 'SUBMITTING' ? (
-            <p role="status" className="text-sm text-[var(--ink-2)]">
-              {isSubmitted ? 'Application submitted.' : 'Submission in progress. Refresh to check the result.'}
-            </p>
-          ) : !isApproved ? (
-            <form onSubmit={handleApprove} className="space-y-4">
-              <p role="status" className="text-sm text-[var(--ink-2)]">
-                {!review.previewJobId ? 'Prepare a current preview before signing. ' :
-                  canRenew && 'Your approval is no longer valid. Review and sign again. '}
-                Your signature authorizes submission for {SUBMISSION_APPROVAL_MS / 60000} minutes.
-              </p>
-              <label className="flex items-start gap-2.5 text-xs text-[var(--ink-2)] cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={consentChecked}
-                  onChange={(e) => setConsentChecked(e.target.checked)}
-                  className="mt-0.5"
-                />
-                <span>
-                  I reviewed this preview and its documents. I authorize Scholaris to submit these answers and files.
-                </span>
-              </label>
-
-              <div>
-                <label
-                  htmlFor="consent-sig"
-                  className="block text-xs font-mono font-semibold text-[var(--ink-2)] mb-1"
-                >
-                  Digital Signature (Full Name)
-                </label>
-                <input
-                  id="consent-sig"
-                  type="text"
-                  value={consentSignature}
-                  onChange={(e) => setConsentSignature(e.target.value)}
-                  placeholder="Type your full legal name"
-                  style={{
-                    backgroundColor: 'var(--bg)',
-                    borderColor: 'var(--border)',
-                    color: 'var(--ink)',
-                  }}
-                  className="w-full min-h-[42px] px-3.5 rounded-md border text-sm"
-                />
+          {editable && <details className="review-box" open={essayOpen} onToggle={e => setEssayOpen(e.currentTarget.open)}>
+            <summary className="cursor-pointer font-bold text-xl">AI essay assistant</summary>
+            <p>Draft a starting point using your profile. Check every claim and copy only what you want into your application.</p>
+            <form onSubmit={handleDraftEssay} className="space-y-4 mt-4">
+              <label>Essay prompt<textarea required minLength={5} maxLength={2000} rows={3} value={essayPrompt}
+                onChange={e => setEssayPrompt(e.target.value)} /></label>
+              <div className="grid sm:grid-cols-2 gap-4">
+                <label>Tone<select value={essayTone} onChange={e => setEssayTone(e.target.value as typeof essayTone)}>
+                  <option value="ACADEMIC">Academic</option><option value="MOTIVATIONAL">Motivational</option>
+                  <option value="PROFESSIONAL">Professional</option><option value="PERSONAL">Personal</option>
+                </select></label>
+                <label>Word limit<input type="number" min={50} max={1500} value={essayWordLimit} onChange={e => setEssayWordLimit(e.target.value)} /></label>
               </div>
-
-              <button
-                type="submit"
-                disabled={unsaved || Boolean(busyAction) || !review.previewJobId || !review.summary.canAuthorizeSubmission}
-                style={{
-                  backgroundColor: 'var(--primary)',
-                  color: 'var(--on-primary)',
-                }}
-                className="w-full min-h-[44px] px-5 rounded-md text-sm font-bold cursor-pointer hover:opacity-90 disabled:opacity-50"
-              >
-                {busyAction === 'approve'
-                  ? 'Recording Consent…'
-                  : 'Sign Digital Consent'}
-              </button>
+              <button className="review-button" disabled={busy}><Sparkles size={17} />{busyAction === 'essay' ? 'Drafting…' : 'Generate draft'}</button>
+              {essayOutput && <label>AI draft · Review before using<textarea rows={8} disabled={busy} value={essayOutput} onChange={e => setEssayOutput(e.target.value)} />
+                <span className="review-muted">{essayOutput.trim().split(/\s+/).filter(Boolean).length} words · Not saved to your application</span>
+              </label>}
             </form>
-          ) : (
-            <div className="space-y-3">
-              <p className="rounded-md border border-emerald-600/35 bg-emerald-600/10 px-3.5 py-2.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                Approval expires at {new Date(Date.parse(approvedAt) + SUBMISSION_APPROVAL_MS).toLocaleTimeString()}.
-              </p>
-              <button
-                type="button"
-                disabled={Boolean(busyAction) || unsaved || isSubmitted}
-                onClick={() => void handleSubmit()}
-                style={{
-                  backgroundColor: 'var(--primary)',
-                  color: 'var(--on-primary)',
-                }}
-                className="w-full min-h-[44px] px-5 rounded-md text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-90 disabled:opacity-50"
-              >
-                <Send className="w-4 h-4" aria-hidden="true" />
-                Submit Approved Application
-              </button>
-            </div>
-          )}
-        </section>
+          </details>}
+
+          <section className="review-box" id="decision">
+            <h2 className="flex gap-2 items-center"><Lock size={20} />{isSubmitted ? 'Submission details' : 'Preview and approval'}</h2>
+            {submissionStatus?.confirmationCode && <p>Confirmation code <strong>{submissionStatus.confirmationCode}</strong></p>}
+            {review.status === 'REQUIRES_MANUAL_ACTION' || review.status === 'SUBMISSION_FAILED' ?
+              <p role="alert">Check the outcome directly with the provider before trying again.</p>
+              : isSubmitted || review.status === 'SUBMITTING' ?
+                <p role="status">{isSubmitted ? 'Application submitted.' : 'Submission in progress. This page will check for updates.'}</p>
+              : !ready && !awaiting ? <p>Complete the required answers and field matching to unlock your form preview.</p> :
+              <>
+                <p>Check the saved answers and files on the provider’s form. Preparing a preview and signing consent are separate from submitting.</p>
+                {ready && <button className="review-button review-primary" disabled={!canPreview} onClick={handlePreview}>
+                  {busyAction === 'preview' ? 'Requesting preview…' : review.fillStatus ? 'Refresh preview' : 'Preview filled form'}
+                </button>}
+                {unsaved && <p>Save or discard your edits before previewing or signing.</p>}
+                {review.fillStatus === 'FAILED' && <p role="alert">Preview failed. Check your answers and try again.</p>}
+                {review.fillStatus === 'STALE' && <p>This preview is out of date. Refresh it before signing.</p>}
+                {review.fillStatus === 'COMPLETED' && (!screenshotUrl || imageFailed) && <p role="alert">Preview unavailable. Refresh the status and try again.</p>}
+                {ready && !canPreview && !busy && !unsaved && <p>Check all required answers and documents before previewing.</p>}
+                {screenshotUrl && !unsaved && <div className="review-preview" tabIndex={0} role="region" aria-label="Filled form preview">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={screenshotUrl} alt="Portal form with your saved answers" referrerPolicy="no-referrer"
+                    onLoad={() => { setImageReady(true); setImageFailed(false); }}
+                    onError={() => { setImageReady(false); setImageFailed(true); }} />
+                </div>}
+                {review.previewJobId && (!isApproved ? (
+                  <form className="space-y-4 mt-5" onSubmit={handleApprove}>
+                    {canRenew && <p role="status">Your approval is no longer valid. Review and sign again.</p>}
+                    <p>Your signature authorizes submission for {SUBMISSION_APPROVAL_MS / 60000} minutes. You’ll still need to select Submit Approved Application.</p>
+                    <label className="review-consent"><input type="checkbox" checked={consentChecked} disabled={!canSign}
+                      onChange={e => setConsentChecked(e.target.checked)} />
+                      I reviewed this preview and its documents. I authorize Scholaris to submit these answers and files.
+                    </label>
+                    <label>Digital Signature (Full Name)<input type="text" autoComplete="off" disabled={!canSign}
+                      value={consentSignature} onChange={e => setConsentSignature(e.target.value)} placeholder="Type your full legal name" /></label>
+                    <button className="review-button review-primary" disabled={!canSign}>{busyAction === 'approve' ? 'Recording consent…' : 'Sign Digital Consent'}</button>
+                  </form>
+                ) : (
+                  <div className="mt-5 space-y-4">
+                    <p role="status">Approval expires at {new Date(Date.parse(approvedAt) + SUBMISSION_APPROVAL_MS).toLocaleTimeString()}.</p>
+                    <button type="button" className="review-button review-primary" disabled={!canSubmit} onClick={handleSubmit}>
+                      <Send size={17} /> Submit Approved Application
+                    </button>
+                  </div>
+                ))}
+              </>}
+          </section>
+        </div>
       </div>
     </div>
   );

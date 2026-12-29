@@ -1,0 +1,87 @@
+.profile-workspace { overflow-wrap: anywhere; }
+.profile-workspace :is(section, input, form, h2) { scroll-margin-block: 6rem 2rem; }
+.profile-workspace p { color: var(--ink-2); line-height: 1.55; }
+.profile-workspace button {
+  min-height: 2.875rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: .6rem;
+  font-weight: 700;
+  font-size: .94rem;
+}
+.profile-workspace button svg { flex-shrink: 0; }
+.profile-workspace button:disabled { opacity: .7; cursor: default; }
+.profile-workspace nav { display: flex; flex-wrap: wrap; gap: .35rem; }
+.profile-workspace nav button { padding: .45rem .8rem; color: var(--ink-2); border-radius: .6rem; }
+.profile-workspace nav button:hover { background: var(--bg-subtle); }
+.profile-workspace nav button[aria-current] {
+  color: var(--accent-ink);
+  background: var(--surface);
+  box-shadow: inset 0 -3px var(--accent-ink);
+}
+.profile-workspace nav span { color: var(--ink-muted); font-weight: 400; font-variant-numeric: tabular-nums; }
+.profile-gaps { margin-top: 1.25rem; padding: 1.25rem .8rem 0; border-top: 1px solid var(--border); }
+.profile-gaps p { margin: .4rem 0; color: var(--ink-muted); font-size: .925rem; }
+.profile-gaps button { color: var(--accent-ink); }
+.profile-gaps button:hover { text-decoration: underline; }
+.profile-panel {
+  align-self: start;
+  min-width: 0;
+  background: var(--surface);
+  padding: clamp(1.1rem, 3vw, 2.25rem);
+  border: 1px solid var(--border);
+  border-radius: 1rem;
+}
+.profile-panel h2 { font-size: 1.65rem; font-weight: 700; letter-spacing: -.025em; line-height: 1.25; margin-bottom: .35rem; }
+.profile-panel h3 { border-top: 1px solid var(--border-subtle); padding-top: 1.5rem; margin: 1.8rem 0 1rem; font-size: 1.2rem; font-weight: bold; }
+.profile-panel fieldset, .profile-grid, .profile-panel label { min-width: 0; }
+.profile-grid { display: grid; gap: 1.25rem 1rem; }
+.profile-panel p + .profile-grid { margin-top: 1.5rem; }
+.profile-panel label { display: block; font-weight: 600; font-size: .925rem; color: var(--ink-2); }
+.profile-panel :is(input:not([type=checkbox]), textarea, select) {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  color: var(--ink);
+  display: block;
+  font-size: 1rem;
+  font-weight: 400;
+  margin-top: .45rem;
+  min-height: 3rem;
+  min-width: 0;
+  padding: .65rem .8rem;
+  width: 100%;
+}
+.profile-panel :is(input, textarea)::placeholder { color: var(--ink-muted); }
+.profile-panel :is(input, select):disabled { opacity: .6; }
+.profile-panel .profile-check { display: flex; gap: .65rem; align-items: center; min-height: 44px; }
+.profile-check input { width: 1.2rem; height: 1.2rem; accent-color: var(--accent-ink); }
+.profile-actions, .profile-row { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; }
+.profile-actions { margin-top: 1.5rem; }
+.profile-row { justify-content: space-between; padding: 1.25rem 0; border-bottom: 1px solid var(--border-subtle); }
+.profile-row p { margin-top: .25rem; font-size: .93rem; }
+.profile-panel button { padding: .5rem 1rem; border: 1px solid var(--border); border-radius: .65rem; }
+.profile-panel button:hover:enabled { border-color: var(--accent-ink); }
+.profile-panel button.profile-primary { background: var(--accent); color: var(--on-accent); border-color: transparent; }
+.profile-panel button.profile-primary:hover:enabled { background: var(--accent-hover); }
+.profile-panel [role=status]:not(:empty) { color: var(--accent-ink); font-size: .94rem; }
+.profile-panel p[role=status]:not(:empty), .profile-panel [role=alert] { margin-top: 1rem; }
+.profile-panel [role=alert] { color: #991b1b; }
+.dark .profile-panel [role=alert] { color: #fca5a5; }
+@media (min-width: 40rem) {
+  .profile-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .profile-grid.pairs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (min-width: 64rem) {
+  .profile-workspace nav { flex-direction: column; }
+  .profile-workspace nav button { justify-content: flex-start; gap: .85rem; min-height: 3.25rem; padding-inline: 1rem; }
+  .profile-workspace nav button[aria-current] { box-shadow: inset 3px 0 var(--accent-ink); }
+  .profile-workspace nav span { margin-left: auto; }
+}
+.profile-panel .required-mark { color: var(--accent-ink); }
+@media (max-width: 63.99rem) {
+  .profile-workspace nav button { padding-inline: .45rem; gap: .4rem; }
+  .profile-gaps { padding: 1rem 0 0; margin-top: 1rem; }
+  .profile-workspace :is(input, textarea, select) { scroll-margin-bottom: 7rem; }
+}
