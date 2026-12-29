@@ -1,5 +1,6 @@
 import { inspectScholarshipPage } from './verification-evidence.js';
 import { AIService } from '@scholaris/ai';
+import { sharedAILimiter } from '../ai/ai-rate-limiter.js';
 import { evaluateDomainCredibility, DomainCredibilityResult } from './domain-verifier.js';
 import { ScholarshipFetcherService } from './scholarship-fetcher.service.js';
 import { scanHeuristicRedFlags } from './scholarship-verification.service.js';
@@ -122,14 +123,14 @@ Return strictly valid JSON:
   "scamSignals": ["optional short flag strings if suspicious"]
 }`;
 
-      const aiResult = await aiService.generateText({
+      const aiResult = await sharedAILimiter.run('public-checker', 300, maxTokens => aiService.generateText({
         taskType: 'VERIFICATION',
         prompt: aiPrompt,
         systemPrompt:
           'You are a strict scholarship fraud analyst. Flag upfront fees, crypto/wire payment demands, or credential phishing as SUSPICIOUS. Treat accredited universities (.edu, .ac.*, .edu.*) and official government portals as VERIFIED when page content matches.',
         temperature: 0.1,
-        maxTokens: 300,
-      });
+        maxTokens,
+      }));
 
       const rawText = aiResult.data || '';
       const jsonMatch = rawText.match(/\{[\s\S]*\}/);

@@ -8,8 +8,7 @@ import { verifyTurnstileToken } from '../../lib/turnstile.js';
 import { ScholarshipRequirementsService } from './scholarship-requirements.service.js';
 import { EligibilityMatcherService } from './eligibility-matcher.service.js';
 import { AIAuditService } from '../ai/ai-audit.service.js';
-import { AIService } from '@scholaris/ai';
-import { env } from '../../config/env.js';
+import { aiService, hasAIProvider } from '../../config/ai.js';
 import { VerificationStatus } from '@scholaris/database';
 
 export class ScholarshipController {
@@ -48,15 +47,7 @@ export class ScholarshipController {
     const prisma = request.server.prisma;
     const aiAuditService =
       (request.server as any).aiAuditService ||
-      new AIAuditService(
-        prisma,
-        new AIService({
-          geminiApiKey: env.GEMINI_API_KEY,
-          geminiModel: env.GEMINI_MODEL,
-          openRouterApiKey: env.OPENROUTER_API_KEY,
-          openRouterModel: env.OPENROUTER_MODEL,
-        })
-      );
+      new AIAuditService(prisma, aiService);
     const fetcher =
       (request.server as any).scholarshipFetcherService ||
       new ScholarshipFetcherService();
@@ -70,15 +61,7 @@ export class ScholarshipController {
     const prisma = request.server.prisma;
     const aiAuditService =
       (request.server as any).aiAuditService ||
-      new AIAuditService(
-        prisma,
-        new AIService({
-          geminiApiKey: env.GEMINI_API_KEY,
-          geminiModel: env.GEMINI_MODEL,
-          openRouterApiKey: env.OPENROUTER_API_KEY,
-          openRouterModel: env.OPENROUTER_MODEL,
-        })
-      );
+      new AIAuditService(prisma, aiService);
     const fetcher =
       (request.server as any).scholarshipFetcherService ||
       new ScholarshipFetcherService();
@@ -104,16 +87,7 @@ export class ScholarshipController {
     await verifyTurnstileToken(rawBody?.turnstileToken, request.ip);
     const fetcher =
       (request.server as any).scholarshipFetcherService || new ScholarshipFetcherService();
-    const hasAiKey = Boolean(env.GEMINI_API_KEY || env.OPENROUTER_API_KEY);
-    const aiService = hasAiKey
-      ? new AIService({
-          geminiApiKey: env.GEMINI_API_KEY,
-          geminiModel: env.GEMINI_MODEL,
-          openRouterApiKey: env.OPENROUTER_API_KEY,
-          openRouterModel: env.OPENROUTER_MODEL,
-        })
-      : undefined;
-    const data = await checkPublicScholarshipUrl(url, fetcher, aiService);
+    const data = await checkPublicScholarshipUrl(url, fetcher, hasAIProvider ? aiService : undefined);
 
     return reply.status(200).send({
       success: true,

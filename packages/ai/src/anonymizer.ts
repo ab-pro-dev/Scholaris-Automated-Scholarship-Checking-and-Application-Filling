@@ -28,106 +28,65 @@ const CREDIT_CARD_REGEX = /\b(?:\d{4}[-\s]?){3}\d{4}\b/g;
 // Standard international / domestic phone format (e.g., +1-555-123-4567, (555) 123-4567, +251 91 234 5678)
 const PHONE_REGEX = /(?:\+?\d{1,3}[-.\s]?)?\(?\d{2,4}\)?[-.\s]?\d{3,4}[-.\s]?\d{3,4}\b/g;
 // Passport format: 1-2 uppercase letters followed by 6-9 digits
-const PASSPORT_REGEX = /\b[A-Z]{1,2}\d{6,9}\b/g;
+const PASSPORT_REGEX = /\b[A-Z]{1,2}\d{6,9}\b/gi;
+const SECRET = /\b(?:password|passcode|passwd|pin|otp|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|client[_ -]?secret|bank account(?: number)?|account number|iban|routing number|card number|cvv|national id|passport(?: number)?)\b["']?\s*(?:[:=]|\bis\b)\s*(?:"[^"\n]*"|'[^'\n]*'|[^\n,;]+)/gi;
 
-/**
- * Anonymizes sensitive PII in the given input text.
- */
-export function anonymizePII(text: string, options: AnonymizeOptions = {}): AnonymizationResult {
-  if (!text) {
-    return {
-      anonymizedText: '',
-      mapping: {},
-      restore: (t: string) => t,
-    };
-  }
-
-  let anonymizedText = text;
-  const mapping: Record<string, string> = {};
+/** One map for the complete request, never shared between students. */
+export function createPromptMasker(inputs: string[], options: AnonymizeOptions = {}) {
+  const mapping: Record<string, string> = Object.create(null);
+  const reserved = new Set(inputs.flatMap(input => input.match(/\[[\w-]+\]/g) ?? []));
+  const known = new Map<string, string>();
   let counter = 1;
+  const mask = (text: string) => {
+    // Never put credentials or private URL components in the reversible map.
+    let anonymizedText = text
+      .replace(/https?:\/\/[^\s<>"']+/gi, value => {
+        try { return new URL(value).origin; } catch { return '[PRIVATE_URL]'; }
+      })
+      .replace(/\bBearer\s+[\w.~+/-]+=*/gi, '[SECRET]')
+      .replace(SECRET, '[SECRET]');
 
-  const replaceAndTrack = (original: string, prefix: string): string => {
-    // If original already mapped, reuse existing placeholder
-    const existing = Object.entries(mapping).find(([, val]) => val === original);
-    if (existing) {
-      return existing[0];
-    }
-    const placeholder = `[${prefix}_${counter++}]`;
-    mapping[placeholder] = original;
-    return placeholder;
-  };
-
-  // 1. Custom replacements first (e.g., specific student name)
-  if (options.customReplacements) {
-    for (const [original, placeholder] of Object.entries(options.customReplacements)) {
-      if (original && original.length > 1) {
-        // Escape special regex chars
-        const escaped = original.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-        const regex = new RegExp(`\\b${escaped}\\b`, 'gi');
-        anonymizedText = anonymizedText.replace(regex, (match) => {
-          mapping[placeholder] = match;
-          return placeholder;
-        });
+    function replaceAndTrack(original: string, prefix: string, preferred?: string): string {
+      const existing = known.get(original);
+      if (existing) return existing;
+      let placeholder = preferred;
+      while (!placeholder || reserved.has(placeholder) || Object.hasOwn(mapping, placeholder)) {
+        placeholder = `[${prefix}_${counter++}]`;
       }
+      mapping[placeholder] = original;
+      known.set(original, placeholder);
+      return placeholder;
     }
-  }
 
-  // 2. SSN / Tax IDs
-  anonymizedText = anonymizedText.replace(SSN_REGEX, (match) =>
-    replaceAndTrack(match, 'GOV_ID')
-  );
+    anonymizedText = anonymizedText
+      .replace(SSN_REGEX, value => replaceAndTrack(value, 'GOV_ID'))
+      .replace(CREDIT_CARD_REGEX, value => replaceAndTrack(value, 'FINANCIAL_ACCOUNT'))
+      .replace(PASSPORT_REGEX, value => replaceAndTrack(value, 'PASSPORT_NO'))
+      .replace(EMAIL_REGEX, value => {
+        if (!options.preserveEmailDomain) return replaceAndTrack(value, 'EMAIL');
+        const [name, domain] = value.split('@');
+        return replaceAndTrack(name, 'USER_EMAIL') + '@' + domain;
+      })
+      .replace(PHONE_REGEX, value => replaceAndTrack(value, 'PHONE'));
 
-  // 3. Credit Cards / Financial accounts
-  anonymizedText = anonymizedText.replace(CREDIT_CARD_REGEX, (match) =>
-    replaceAndTrack(match, 'FINANCIAL_ACCOUNT')
-  );
-
-  // 4. Passports
-  anonymizedText = anonymizedText.replace(PASSPORT_REGEX, (match) =>
-    replaceAndTrack(match, 'PASSPORT_NO')
-  );
-
-  // 5. Emails
-  anonymizedText = anonymizedText.replace(EMAIL_REGEX, (match) => {
-    if (options.preserveEmailDomain) {
-      const parts = match.split('@');
-      const placeholder = replaceAndTrack(parts[0], 'USER_EMAIL');
-      return `${placeholder}@${parts[1]}`;
+    for (const [original, placeholder] of Object.entries(options.customReplacements ?? {})
+      .sort(([a], [b]) => b.length - a.length)) {
+      if (original.length < 2) continue;
+      const escaped = original.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const pattern = new RegExp('(?<![\\p{L}\\p{N}])' + escaped + '(?![\\p{L}\\p{N}])', 'giu');
+      anonymizedText = anonymizedText.replace(pattern, value => replaceAndTrack(value, 'PRIVATE', placeholder));
     }
-    return replaceAndTrack(match, 'EMAIL');
-  });
-
-  // 6. Phone Numbers (after emails and passports to avoid accidental sub-matches)
-  anonymizedText = anonymizedText.replace(PHONE_REGEX, (match) => {
-    // Check if match is plausible phone number (at least 7 digits)
-    const digitCount = (match.match(/\d/g) || []).length;
-    if (digitCount >= 7 && digitCount <= 15) {
-      return replaceAndTrack(match, 'PHONE');
-    }
-    return match;
-  });
-
-  const restore = (t: string): string => deAnonymizePII(t, mapping);
-
-  return {
-    anonymizedText,
-    mapping,
-    restore,
+    return anonymizedText;
   };
+  return { mask, mapping, restore: (text: string) => deAnonymizePII(text, mapping) };
 }
 
-/**
- * Restores masked PII in output text using the generated placeholder mapping.
- */
-export function deAnonymizePII(text: string, mapping: Record<string, string>): string {
-  if (!text || !mapping || Object.keys(mapping).length === 0) {
-    return text;
-  }
+export function anonymizePII(text: string, options: AnonymizeOptions = {}): AnonymizationResult {
+  const { mask, mapping, restore } = createPromptMasker([text], options);
+  return { anonymizedText: mask(text), mapping, restore };
+}
 
-  let restored = text;
-  for (const [placeholder, original] of Object.entries(mapping)) {
-    const escaped = placeholder.replace(/[-/\\^$*+?.()|[\]{}]/g, '\\$&');
-    restored = restored.replace(new RegExp(escaped, 'g'), original);
-  }
-  return restored;
+/** Replace only once: original values may themselves contain placeholder text or dollar signs. */
+export function deAnonymizePII(text: string, mapping: Record<string, string>): string {
+  return text.replace(/\[[\w-]+\]/g, token => mapping[token] ?? token);
 }

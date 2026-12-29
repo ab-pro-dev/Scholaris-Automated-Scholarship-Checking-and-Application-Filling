@@ -10,6 +10,11 @@ export interface ModelPricing {
 
 export const AI_MODEL_PRICING: Record<string, ModelPricing> = {
   // Google Gemini
+  // Standard text rates: https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite
+  'gemini-3.5-flash-lite': {
+    promptPerMillion: 0.30,
+    completionPerMillion: 2.50,
+  },
   'gemini-1.5-flash': {
     promptPerMillion: 0.075,
     completionPerMillion: 0.30,
@@ -29,8 +34,8 @@ export const AI_MODEL_PRICING: Record<string, ModelPricing> = {
 
   // OpenRouter (Llama models)
   'meta-llama/llama-3.3-70b-instruct': {
-    promptPerMillion: 0.12,
-    completionPerMillion: 0.30,
+    promptPerMillion: 0.10,
+    completionPerMillion: 0.32,
   },
   'meta-llama/llama-3.1-8b-instruct': {
     promptPerMillion: 0.05,
@@ -56,16 +61,10 @@ export function calculateAICost(
   promptTokens: number,
   completionTokens: number
 ): number {
-  const normalizedModel = (model || '').toLowerCase().trim();
-  
-  // Find matching pricing or prefix match
-  let pricing = AI_MODEL_PRICING[normalizedModel];
-  if (!pricing) {
-    const key = Object.keys(AI_MODEL_PRICING).find((k) =>
-      normalizedModel.includes(k.toLowerCase())
-    );
-    pricing = key ? AI_MODEL_PRICING[key] : DEFAULT_PRICING;
-  }
+  const normalizedModel = model.toLowerCase().trim().replace(/^models\//, '');
+  if (normalizedModel === 'openrouter/free' || normalizedModel.endsWith(':free')) return 0;
+  const key = normalizedModel.replace(/^(gemini-.*)-\d{3}$/, '$1');
+  const pricing = Object.hasOwn(AI_MODEL_PRICING, key) ? AI_MODEL_PRICING[key] : DEFAULT_PRICING;
 
   const promptCost = (promptTokens / 1_000_000) * pricing.promptPerMillion;
   const completionCost = (completionTokens / 1_000_000) * pricing.completionPerMillion;

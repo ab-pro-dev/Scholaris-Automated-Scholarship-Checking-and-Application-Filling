@@ -5,6 +5,8 @@ import { buildApp } from '../src/app.js';
 import { validateUrlForSSRF, SSRFProtectionError } from '../src/modules/scholarships/ssrf-validator.js';
 import { FieldMatcherService } from '../src/modules/applications/field-matcher.service.js';
 import { EssayDrafterService } from '../src/modules/applications/essay-drafter.service.js';
+import { AIAuditService } from '../src/modules/ai/ai-audit.service.js';
+import { AIService } from '@scholaris/ai';
 
 describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
   let app: FastifyInstance;
@@ -208,85 +210,22 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
   // 3. AI Prompt PII Masking Audit
   // =========================================================================
 
-  it('4. Ensures sensitive passport numbers and encrypted credentials are never included in AI prompts', async () => {
+  it('4. Masks contact and passport fixtures in matching and essay requests to both providers', async () => {
     const sensitivePassport = 'PII_SECRET_PASSPORT_998877';
     const scholarshipId = randomUUID();
     const applicationId = randomUUID();
     const fieldId = randomUUID();
 
-    const capturedPrompts: string[] = [];
-
-    const mockAuditService = {
-      executeWithAudit: vi.fn(async (_opts: any, _schema: any, prompt: string) => {
-        capturedPrompts.push(prompt);
-        return {
-          data: {
-            matches: [
-              {
-                fieldKey: 'custom_question',
-                matchedValue: null,
-                sourceType: 'PROFILE',
-                sourcePath: null,
-                confidence: 0,
-                isMissing: true,
-                missingCategory: 'FIELD_VALUE',
-                missingPrompt: 'Please answer custom question',
-              },
-            ],
-          },
-          provider: 'GEMINI',
-          model: 'gemini-1.5-flash',
-          promptTokens: 100,
-          completionTokens: 50,
-          latencyMs: 50,
-          wasFallback: false,
-        };
-      }),
-      executeStructuredWithAudit: vi.fn(async (opts: any) => {
-        capturedPrompts.push(opts.prompt);
-        if (opts.taskType === 'MATCHING') {
-          return {
-            data: {
-              matches: [
-                {
-                  fieldKey: 'research_focus',
-                  matchedValue: null,
-                  sourceType: 'PROFILE',
-                  sourcePath: null,
-                  confidence: 0,
-                  isMissing: true,
-                  missingCategory: 'FIELD_VALUE',
-                  missingPrompt: 'Please provide your primary research focus area',
-                },
-              ],
-            },
-            provider: 'GEMINI',
-            model: 'gemini-1.5-flash',
-            promptTokens: 100,
-            completionTokens: 50,
-            latencyMs: 50,
-            wasFallback: false,
-          };
-        }
-        return {
-          data: {
-            essayDraft:
-              'I am a dedicated computer science researcher focused on ethical AI and sustainable technology development across global communities.',
-            wordCount: 18,
-            keyHighlightsUsed: ['MSc Computer Science'],
-            suggestedEdits: ['Add specific project metrics'],
-          },
-          provider: 'GEMINI',
-          model: 'gemini-1.5-flash',
-          promptTokens: 120,
-          completionTokens: 80,
-          latencyMs: 60,
-          wasFallback: false,
-        };
-      }),
-    } as any;
+    const email = 'student-canary@example.test';
+    const phone = '+251 91 234 5678';
+    const passport = 'AB12345678';
+    const bodies: string[] = [];
+    const hosts: string[] = [];
+    const auditRows: unknown[] = [];
+    const service = new AIService({ geminiApiKey: 'fixture-primary', openRouterApiKey: 'fixture-fallback' });
 
     const auditPrisma: any = {
+      aIRequest: { create: async ({ data }: { data: unknown }) => auditRows.push(data) },
       $transaction: async (fn: any) => fn(auditPrisma),
       application: {
         findUnique: async () => ({
@@ -319,11 +258,15 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
         findUnique: async () => ({
           userId: victimUserId,
           fullName: 'Amina Hassan',
+          dateOfBirth: new Date('2001-04-28'),
+          address: 'Canary Street',
           firstName: 'Amina',
           lastName: 'Hassan',
           nationality: 'Kenyan',
           residenceCountry: 'Kenya',
           passportNumberEncrypted: sensitivePassport,
+          altEmail: email,
+          phone,
           financialStatement: 'Low-income background',
         }),
       },
@@ -344,7 +287,7 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
       languageSkill: { findMany: async () => [] },
       achievement: { findMany: async () => [] },
       experience: { findMany: async () => [] },
-      document: { findMany: async () => [] },
+      document: { findMany: async () => [{ id: 'private-doc-id', name: 'private-file.pdf', category: 'CV' }] },
       fieldMapping: {
         findMany: async () => [],
         findFirst: async () => null,
@@ -361,21 +304,48 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
       },
     };
 
-    const matcher = new FieldMatcherService(auditPrisma, mockAuditService);
-    await matcher.matchApplicationFields(applicationId, victimUserId);
-
-    const drafter = new EssayDrafterService(auditPrisma, mockAuditService);
-    await drafter.draftEssay(victimUserId, applicationId, {
-      fieldId,
-      promptText: 'Describe your research goals',
-      wordLimit: 300,
-      targetTone: 'ACADEMIC',
+    // Capture serialized HTTP bodies, not the pre-anonymization service inputs.
+    const audit = new AIAuditService(auditPrisma, service);
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+      const host = new URL(url).hostname;
+      hosts.push(host);
+      bodies.push(String(init.body));
+      if (host === 'generativelanguage.googleapis.com') {
+        return Response.json({ error: { message: 'synthetic-provider-error' } }, { status: 503 });
+      }
+      const content = bodies.length === 2 ? { matches: [] } : {
+        essayDraft: 'Synthetic research goals. '.repeat(6), wordCount: 18,
+        keyHighlightsUsed: [], suggestedEdits: [],
+      };
+      return Response.json({ choices: [{ message: { content: JSON.stringify(content) } }] });
     });
-
-    expect(capturedPrompts.length).toBe(2);
-    for (const prompt of capturedPrompts) {
-      expect(prompt).not.toContain(sensitivePassport);
-      expect(prompt).not.toContain('passportNumberEncrypted');
+    try {
+      await new FieldMatcherService(auditPrisma, audit).matchApplicationFields(applicationId, victimUserId);
+      await new EssayDrafterService(auditPrisma, audit).draftEssay(victimUserId, applicationId, {
+        fieldId, prompt: `Amina Hassan, Canary Street, 2001-04-28. Contact: ${email}, ${phone}. Passport: ${passport}.
+Password: private-password
+Bank account: private-account`,
+        wordLimit: 300, targetTone: 'ACADEMIC',
+      });
+      const pair = ['generativelanguage.googleapis.com', 'openrouter.ai'];
+      expect(hosts).toEqual([...pair, ...pair]);
+      expect(auditRows).toHaveLength(2);
+      for (const row of auditRows) expect(row).toMatchObject({ status: 'FALLBACK', provider: 'OPENROUTER' });
+      for (const body of bodies) {
+        expect(body).toContain('Computer Science');
+        expect(body).not.toContain(victimUserId);
+      }
+      const observed = JSON.stringify([bodies, auditRows, warn.mock.calls]);
+      for (const secret of [sensitivePassport, 'passportNumberEncrypted', email, phone, passport, 'synthetic-provider-error',
+        'Amina', 'Hassan', 'Canary Street', '2001-04-28', 'Low-income background', 'private-password',
+        'private-account', 'private-doc-id', 'private-file.pdf']) {
+        expect(observed).not.toContain(secret);
+      }
+      expect(JSON.stringify(auditRows)).not.toContain('research goals');
+    } finally {
+      vi.unstubAllGlobals();
+      warn.mockRestore();
     }
   });
 });

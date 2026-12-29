@@ -3,6 +3,7 @@ import { PrismaClient, MappingSourceType, MissingInfoCategory } from '@scholaris
 import { AppError, NotFoundError, ForbiddenError } from '@scholaris/shared';
 import { FieldMatchingSummary } from '@scholaris/types';
 import { AIAuditService } from '../ai/ai-audit.service.js';
+import { studentReplacements } from './student-privacy.js';
 
 // Output schema for AI Semantic Field Matching
 export const aiFieldMatchItemSchema = z.object({
@@ -96,7 +97,7 @@ export class FieldMatcherService {
           orderBy: [{ isCurrent: 'desc' }, { endDate: 'desc' }],
         }),
         this.prisma.document.findMany({
-          where: { userId }, select: { id: true, category: true, name: true },
+          where: { userId }, select: { id: true, category: true },
         }),
       ]);
 
@@ -105,6 +106,7 @@ export class FieldMatcherService {
 
     if (fields.length === 0) {
       return {
+        matching: { aiStatus: 'NOT_USED', localMatched: 0, aiEligible: 0, aiMatched: 0 },
         applicationId,
         totalFieldsCount: 0,
         matchedFieldsCount: 0,
@@ -423,19 +425,10 @@ export class FieldMatcherService {
     }
 
     // 4. AI Semantic Field Matching (for nuanced, unmapped, or complex dropdown fields)
+    let aiStatus: FieldMatchingSummary['matching']['aiStatus'] =
+      !automatic && fieldsNeedingAI.length ? 'UNAVAILABLE' : 'NOT_USED';
     if (!automatic && this.aiAuditService && fieldsNeedingAI.length > 0) {
       const studentProfileSummary = {
-        name: profile?.fullName,
-        firstName: profile?.firstName,
-        lastName: profile?.lastName,
-        dateOfBirth: profile?.dateOfBirth?.toISOString().split('T')[0],
-        gender: profile?.gender,
-        nationality: profile?.nationality,
-        residenceCountry: profile?.residenceCountry,
-        city: profile?.city,
-        address: profile?.address,
-        phone: profile?.phone,
-        altEmail: profile?.altEmail,
         education: educationRecords.map((e) => ({
           level: e.level,
           institution: e.institution,
@@ -459,11 +452,6 @@ export class FieldMatcherService {
           organization: e.organization,
           type: e.type,
         })),
-        documents: documents.map((d) => ({
-          id: d.id,
-          name: d.name,
-          category: d.category,
-        })),
       };
 
       const fieldsForPrompt = fieldsNeedingAI.map((f) => ({
@@ -475,7 +463,7 @@ export class FieldMatcherService {
       }));
 
       const prompt = `You are the lead Admissions Schema Matching Engine for Scholaris.
-Match the scholarship form fields to the student's verified profile data and uploaded documents.
+Match the scholarship form fields to the supplied academic background. Leave identity, contact and file questions unanswered.
 
 STUDENT PROFILE DATA:
 ${JSON.stringify(studentProfileSummary, null, 2)}
@@ -484,7 +472,7 @@ FORM FIELDS TO MATCH:
 ${JSON.stringify(fieldsForPrompt, null, 2)}
 
 MATCHING & ANTI-HALLUCINATION RULES:
-1. For each field, determine if the student profile or documents contain the exact or logically corresponding value.
+1. For each field, determine if the academic background contains the exact or logically corresponding value.
 2. If the field has "options" (dropdown or radio choices), the mappedValue MUST exactly match one of the provided option strings.
 3. ANTI-HALLUCINATION INVARIANT: Never fabricate or guess personal facts, test scores, grades, dates, or identities.
    - If the student profile DOES NOT contain the answer, set "mappedValue": null, "confidence": 0.0, and "isMissing": true.
@@ -492,8 +480,8 @@ MATCHING & ANTI-HALLUCINATION RULES:
    - Set "missingCategory" to "FIELD_VALUE", "DOCUMENT_UPLOAD", or "ESSAY_RESPONSE".
 4. When a match is found:
    - Provide the exact "matchedValue".
-   - Set "sourceType" to "PROFILE" or "DOCUMENT".
-   - Specify "sourcePath" (e.g. "education[0].fieldOfStudy", "profile.city").
+   - Set "sourceType" to "PROFILE".
+   - Specify "sourcePath" (e.g. "education[0].fieldOfStudy").
    - Assign a realistic "confidence" score between 0.60 and 0.99 based on match certainty.
 
 Respond strictly with a JSON object adhering to the specified schema.`;
@@ -507,6 +495,7 @@ Respond strictly with a JSON object adhering to the specified schema.`;
             'You are an expert scholarship application schema matcher. Match form fields accurately without ever hallucinating missing student details.',
           schema: aiFieldMatchOutputSchema,
           anonymize: true,
+          customPIIReplacements: studentReplacements(profile),
           temperature: 0.1,
         });
 
@@ -522,13 +511,15 @@ Respond strictly with a JSON object adhering to the specified schema.`;
             sourceType: item.sourceType as MappingSourceType,
             sourcePath: item.sourcePath,
             confidence: item.confidence,
-            isMissing: item.isMissing || !item.matchedValue || item.confidence < 0.6,
+            isMissing: item.isMissing || !item.matchedValue || item.confidence < 0.6 ||
+              item.sourceType !== 'PROFILE' || /\[[A-Z_]+(?:_\d+)?\]/.test(item.matchedValue),
             missingCategory: item.missingCategory as MissingInfoCategory,
             missingPrompt: item.missingPrompt,
           });
         }
-      } catch (err: any) {
-        console.warn(`AI field matching fallback invoked: ${err.message}`);
+        aiStatus = 'COMPLETED';
+      } catch {
+        console.warn('AI field matching unavailable; leaving unmatched fields for review.');
         // Fallback: flag unmatched fields safely
         for (const field of fieldsNeedingAI) {
           preliminaryMatches.set(field.id, {
@@ -618,7 +609,7 @@ Respond strictly with a JSON object adhering to the specified schema.`;
     }
 
     // 6. Transactionally persist mappings and update application status
-    const { createdMappings, createdMissingInfo, newStatus } = await this.prisma.$transaction(async tx => {
+    const { createdMappings, createdMissingInfo, newStatus, matching } = await this.prisma.$transaction(async tx => {
       // Re-read edits after any external AI call. A concurrent edit must either
       // survive this transaction or cause it to roll back.
       const existing = await tx.fieldMapping.findMany({ where: { applicationId } });
@@ -664,7 +655,15 @@ Respond strictly with a JSON object adhering to the specified schema.`;
       const saved = await Promise.all(mappingsToCreate.filter(m => !keep.has(m.fieldId))
         .map(data => tx.fieldMapping.create({ data })));
       const added = await Promise.all(needed.map(data => tx.missingInformation.create({ data })));
-      return { createdMappings: [...preserved, ...saved], createdMissingInfo: [...pending, ...added], newStatus };
+      // AI suggestions can also have PROFILE provenance. Count by the matching
+      // path and final saved values, not by sourceType or raw provider output.
+      const eligible = new Set(fieldsNeedingAI.filter(f => !keep.has(f.id)).map(f => f.id));
+      const filled = saved.filter(m => m.mappedValue.trim());
+      const aiMatched = filled.filter(m => eligible.has(m.fieldId)).length;
+      return {
+        createdMappings: [...preserved, ...saved], createdMissingInfo: [...pending, ...added], newStatus,
+        matching: { aiStatus, localMatched: filled.length - aiMatched, aiEligible: eligible.size, aiMatched },
+      };
     }, { isolationLevel: 'Serializable' });
 
     // 7. Calculate summary metrics
@@ -677,6 +676,7 @@ Respond strictly with a JSON object adhering to the specified schema.`;
     return {
       applicationId,
       totalFieldsCount: fields.length,
+      matching,
       matchedFieldsCount: matchedCount,
       missingFieldsCount: createdMissingInfo.length,
       confidenceAverage: Math.round(avgConfidence * 100) / 100,

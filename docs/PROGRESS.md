@@ -6,13 +6,62 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** Orbit is the selected frontend direction. The shared identity, public entry screens, dashboard, scholarship workspace, eligibility results, student profile, document vault, application tracking and review are implemented locally.
+- **Current work** Scholaris Intelligence Upgrade, Phase 1 completed locally. Phase 2 scholarship-checker evaluation is proposed. This is not production privacy clearance.
 - **Handoff pilot** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### Phase 1 · AI privacy hardening (2026-12-29)
+
+- Reduced external matching context to academic and experience data; file selection and direct identity matching remain local. Removed the automatic financial statement and identity fields from essay context. Known student identifiers repeated in free text are masked.
+- The shared client masks prompt, system instructions and history once per request before either provider. HTTP(S) links are reduced to their origin; labeled credentials are redacted. Placeholder restoration is opt-in for trusted callers and off in student workflows. Provider and schema errors omit raw payloads and rejected values.
+- Replayed the synthetic matching, essay, public checker, history and invalid-output probes against intercepted Gemini and OpenRouter requests. None of the original markers appeared in request bodies, captured Fastify errors, console warnings or audit rows. Passed 86 targeted API tests, 12 AI package tests, workspace type checks and standalone strict checks for the security and scholarship verification suites. No live AI traffic.
+- Limits: pattern matching cannot identify every name, secret, language or sensitive narrative. Academic details and free text can still identify a person indirectly. No historical logs were changed. Review provider data handling and user disclosure before production use.
+
+### Phase 1 · AI privacy verification (2026-12-29)
+
+- Replaced the application privacy test’s pre-provider mock with intercepted Gemini and OpenRouter HTTP bodies, synthetic records and an in-memory audit. Matching and essay requests masked the tested email, phone and uppercase passport examples. No encrypted passport value or internal user ID appeared in those bodies. Audit rows included user ID and usage metadata, not prompt text. The provider-error marker did not appear in fallback warnings.
+- Separate offline probes found direct identifiers in both provider payloads. Matching included name, date of birth, address, document name and document ID. Essay drafting included name, financial background and a synthetic password in the instructions. The public checker included a URL query token and a page email. Signed-in verification and requirement templates also interpolate URLs; those two paths were inspected in source, not probed live.
+- The shared service passed message history through unmasked despite anonymization being enabled. No active student route using that option was found. Independent system and user placeholder maps could restore the system email instead of the student email. An invalid enum value was echoed by the schema error and reproduced in a Fastify logger capture.
+- Passed 80 targeted API tests, nine AI package tests and strict compilation of the revised security test. These tests cover specific safeguards, not the open findings. No production code changed in this verification step. No student data or live provider traffic was used.
+
+### Phase 1 · Cost estimates and usage limits (2026-12-29)
+
+- Shared quotas across request-scoped audit services. Reserve request and output capacity before dispatch, account for rejected results and release unused reservations. The public checker has an independent shared budget and retains rule-based checks when exhausted.
+- Prefer reported OpenRouter charges, recognize free routes, update standard Gemini and Llama estimates and include Gemini thinking tokens in output accounting. See [deployment notes](DEPLOYMENT.md#2-required-production-environment-variables) for pricing sources and per-process limitations.
+- Passed 81 targeted API tests, nine AI package tests and workspace type checks. Covered concurrent calls, separate users, midnight rollover, free and paid usage, failed calls and exhausted public budget. Used simulated responses; no credits spent on model requests.
+
+### Phase 1 · AI usage attribution (2026-12-29)
+
+- Prefer the provider-reported model when available and retain the configured model otherwise. Structured validation errors carry usage metadata without attaching the raw answer. Malformed JSON no longer includes the response in its error message.
+- Unified text and structured audit handling. Rejected fallback responses record FAILED under the responding provider, including reported token usage in quota accounting. A failed audit write does not create a second provider failure. No schema migration or historical data changes.
+- Four regression cases failed before the fix. Afterward, 76 targeted API tests, nine AI package tests and workspace type checks passed. The intercepted fallback scenarios covered valid, wrong-type, malformed and empty responses, each recording 18 tokens once. No live calls or production writes. Pricing remains estimated; this does not provide per-attempt billing reconciliation.
+
+### Phase 1 · Shared-client failover verification (2026-12-29)
+
+- Intercepted Gemini with HTTP 503 in a local probe. The shared client made one live request to OpenRouter's configured free route. The synthetic GPA (3.2) and essay requirement (true) passed strict validation. The in-memory audit captured OPENROUTER/FALLBACK, 195 tokens and 13,024 ms. No database writes or real student information.
+- OpenRouter returned `recursive/flint-v1.1:free`, but the audit stored `openrouter/free`. In a separate fully simulated test, invalid fallback data was rejected with AISchemaValidationError, but the failure was logged as GEMINI/unknown with zero tokens instead of the responding provider and its 18 reported tokens. No production behavior changed.
+- Added shared-configuration tests with intercepted HTTP for valid and invalid fallback responses. Passed 20 API audit/configuration tests, nine AI package tests and API type checking.
+
+### Phase 1 · Field-matching feedback (2026-12-29)
+
+- The matching summary distinguishes local saves, AI-eligible fields, accepted AI answers and provider availability. Counts exclude preserved edits and drafts. Review messages report outstanding requirements separately from AI coverage. Older responses use neutral copy.
+- Passed 15 matcher tests, 107 web tests, the production web build, workspace type checks, strict browser-test compilation and four Chrome review cases with intercepted APIs. Inspected unavailable-state screenshots at 320, 390, 768 and 1360px. No live AI requests or submissions.
+
+### Phase 1 · Shared AI configuration (2026-12-29)
+
+- Centralized the API client for public checks, signed-in verification, requirements, field matching, essay drafts and AI usage. Development loads missing provider settings from the workspace without importing unrelated root variables. Production Compose passes both model overrides to the API. Replaced the unavailable Gemini default with the model verified in Task 1.
+- Confirmed local settings without printing credentials. Verified four controller service instances share the client and checked Compose with synthetic settings. All 68 targeted API tests, nine AI package tests, workspace type checks and strict test compilation passed. No new paid requests or deployments. These checks do not establish live failover.
+
+### Phase 1 · Live AI provider verification (2026-12-29)
+
+- Invoked `AIService.generateStructuredOutput` separately for each provider with only that provider configured, using root settings explicitly. Both returned the expected minimum GPA (3.2) and essay requirement (true) under a strict schema. No student information, application submission, database writes or deployment changes.
+- Gemini `gemini-3.5-flash-lite`: HTTP 200, 4.29 s, 85 total tokens. OpenRouter `openrouter/free`: HTTP 200 but no usable answer at a 256-token cap (finish reason: length). A 1,536-token cap retry succeeded in 12.13 s, 189 total tokens. The router changed models between attempts, so the higher cap alone is not proven to explain success.
+- All nine AI package tests passed with simulated providers. The live probes did not exercise automatic failover or a complete website request.
+- From `apps/api`, default dotenv loading found neither key in this shell. The application controller supplies keys without model overrides; production Compose also omits the model variables. Gemini metadata returned 404 for the code default `gemini-1.5-flash` and 200 for the configured model. OpenRouter listed the code default, which differs from the configured free route.
 
 ### Orbit · Repeat verification announcements (2026-12-29)
 
@@ -1078,4 +1127,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Check the public checker on physical devices. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Evaluate scholarship-checker verdicts and evidence using labeled examples. Physical-device testing remains pending. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

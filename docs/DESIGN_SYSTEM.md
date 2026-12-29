@@ -48,6 +48,8 @@ Cookie-session sign-out hides private content immediately. If the server cannot 
 
 ## Application review and consent
 
+After field matching, use the review status message to distinguish saved-information matches from AI matches. Report AI coverage only for eligible fields, excluding preserved edits and drafts. State when AI was not used or was unavailable, and give a separate remaining-answer count or review instruction. Never imply that a completed request means the student can submit.
+
 For a frozen private session, show the scholarship and trusted portal origin beside two distinct actions: “Read form fields once” and “Close without reading”. Explain the metadata boundary before the choice. Neither button is a submission action. After an uncertain response, refresh status rather than automatically replaying the read.
 
 Show the ten-minute approval window before signing and the local expiry time beside the submit action after signing. When consent expires, announce the change in a status region and request a new checkbox selection and signature. While submission is in progress or complete, show its status without offering another submission.

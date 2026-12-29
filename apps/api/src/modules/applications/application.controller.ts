@@ -14,8 +14,7 @@ import { ApplicationService } from './application.service.js';
 import { FieldMatcherService } from './field-matcher.service.js';
 import { EssayDrafterService } from './essay-drafter.service.js';
 import { AIAuditService } from '../ai/ai-audit.service.js';
-import { AIService } from '@scholaris/ai';
-import { env } from '../../config/env.js';
+import { aiService } from '../../config/ai.js';
 
 export class ApplicationController {
   private customAppService?: ApplicationService;
@@ -42,13 +41,7 @@ export class ApplicationController {
     const prisma = request.server.prisma;
     const aiAuditService =
       (request.server as any).aiAuditService ||
-      new AIAuditService(
-        prisma,
-        new AIService({
-          geminiApiKey: env.GEMINI_API_KEY,
-          openRouterApiKey: env.OPENROUTER_API_KEY,
-        })
-      );
+      new AIAuditService(prisma, aiService);
     return new FieldMatcherService(prisma, aiAuditService);
   }
 
@@ -57,13 +50,7 @@ export class ApplicationController {
     const prisma = request.server.prisma;
     const aiAuditService =
       (request.server as any).aiAuditService ||
-      new AIAuditService(
-        prisma,
-        new AIService({
-          geminiApiKey: env.GEMINI_API_KEY,
-          openRouterApiKey: env.OPENROUTER_API_KEY,
-        })
-      );
+      new AIAuditService(prisma, aiService);
     return new EssayDrafterService(prisma, aiAuditService);
   }
 

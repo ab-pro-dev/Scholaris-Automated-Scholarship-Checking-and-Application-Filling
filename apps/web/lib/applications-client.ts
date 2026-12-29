@@ -1,4 +1,4 @@
-import type { ApplicationReviewDTO } from '@scholaris/types';
+import type { ApplicationReviewDTO, FieldMatchingSummary } from '@scholaris/types';
 import {
   authenticatedFetch,
   DashboardApplicationItem,
@@ -50,10 +50,30 @@ export function requestFormPreview(id: string) {
 }
 
 export function matchApplicationFields(id: string) {
-  return authenticatedFetch<unknown>(`/api/v1/applications/${id}/match-fields`, {
+  return authenticatedFetch<FieldMatchingSummary>(`/api/v1/applications/${id}/match-fields`, {
     method: 'POST',
     body: JSON.stringify({}),
   });
+}
+
+export function describeFieldMatch({ matching, missingFieldsCount }: FieldMatchingSummary) {
+  // An older API may not report whether AI ran.
+  if (!matching) return 'Review your saved answers and any remaining questions.';
+  const { aiStatus, aiMatched, aiEligible, localMatched } = matching;
+  const local = localMatched
+    ? `Saved information matched ${localMatched} ${localMatched === 1 ? 'field' : 'fields'}.`
+    : '';
+  const outcome = aiStatus === 'UNAVAILABLE'
+    ? 'AI matching was unavailable. Try again or enter answers manually.'
+    : aiStatus === 'NOT_USED'
+    ? 'AI was not used.'
+    : aiEligible === 0
+    ? 'AI made no changes to your saved answers.'
+    : `AI matched ${aiMatched} of ${aiEligible} ${aiEligible === 1 ? 'field' : 'fields'}.`;
+  const next = missingFieldsCount
+    ? `${missingFieldsCount} required ${missingFieldsCount === 1 ? 'answer is' : 'answers are'} still needed.`
+    : 'Review your answers before preparing a preview.';
+  return [local, outcome, next].filter(Boolean).join(' ');
 }
 
 export function updateFieldMapping(

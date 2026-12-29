@@ -1,8 +1,7 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { AIAuditService } from './ai-audit.service.js';
 import { prisma } from '@scholaris/database';
-import { AIService } from '@scholaris/ai';
-import { env } from '../../config/env.js';
+import { aiService } from '../../config/ai.js';
 import { AIProviderType, AITaskType, AIRequestStatus } from '@scholaris/database';
 
 export class AIController {
@@ -17,15 +16,7 @@ export class AIController {
       return this.customAuditService;
     }
     const prisma = request.server.prisma;
-    const aiService =
-      (request.server as any).aiService ||
-      new AIService({
-        geminiApiKey: env.GEMINI_API_KEY,
-        geminiModel: env.GEMINI_MODEL,
-        openRouterApiKey: env.OPENROUTER_API_KEY,
-        openRouterModel: env.OPENROUTER_MODEL,
-      });
-    return new AIAuditService(prisma, aiService);
+    return new AIAuditService(prisma, (request.server as any).aiService || aiService);
   }
 
   /**

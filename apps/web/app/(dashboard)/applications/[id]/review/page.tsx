@@ -21,6 +21,7 @@ import {
   getApplicationReview,
   getApplicationSubmissionStatus,
   matchApplicationFields,
+  describeFieldMatch,
   requestFormPreview,
   retryFormCheck,
   resolveMissingInfoItem,
@@ -180,9 +181,9 @@ function Review({ applicationId }: { applicationId: string }) {
     setStatusMessage('');
     setErrorMessage('');
     try {
-      await matchApplicationFields(applicationId);
+      const summary = await matchApplicationFields(applicationId);
       await loadReview();
-      setStatusMessage('AI field matching completed.');
+      setStatusMessage(describeFieldMatch(summary));
     } catch (err) {
       setErrorMessage(
         err instanceof Error ? err.message : 'Field matching failed.'

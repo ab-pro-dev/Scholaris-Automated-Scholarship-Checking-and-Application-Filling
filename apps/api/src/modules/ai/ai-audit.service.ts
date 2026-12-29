@@ -1,8 +1,7 @@
 import { PrismaClient, AIProviderType, AITaskType, AIRequestStatus } from '@scholaris/database';
-import { AIService, AIExecutionOptions, AIExecutionResult } from '@scholaris/ai';
+import { AIService, AIExecutionOptions, AIExecutionResult, AIProviderError, AISchemaValidationError } from '@scholaris/ai';
 import { calculateAICost } from './pricing.js';
-import { AIRateLimiter, AIRateLimitError } from './ai-rate-limiter.js';
-import { env } from '../../config/env.js';
+import { AIRateLimiter, AIRateLimitError, sharedAILimiter } from './ai-rate-limiter.js';
 
 export interface LogAIRequestParams {
   userId?: string | null;
@@ -48,10 +47,7 @@ export class AIAuditService {
   constructor(
     private readonly prisma: PrismaClient,
     private readonly aiService: AIService,
-    private readonly rateLimiter: AIRateLimiter = new AIRateLimiter({
-      maxRequestsPerMinute: env.AI_RATE_LIMIT_PER_MINUTE,
-      maxTokensPerDay: env.AI_DAILY_TOKEN_LIMIT,
-    })
+    private readonly rateLimiter: AIRateLimiter = sharedAILimiter
   ) {}
 
   getRateLimiter(): AIRateLimiter {
@@ -86,126 +82,59 @@ export class AIAuditService {
     });
   }
 
-  /**
-   * Executes a structured AI task with rate-limiting check, latency measurement,
-   * token tracking, cost calculation, and persistent database audit logging.
-   */
-  async executeStructuredWithAudit<T>(
-    options: AIExecutionOptions<T>
-  ): Promise<AIExecutionResult<T>> {
-    // 1. Rate limiter check
-    await this.rateLimiter.checkRateLimit(options.userId);
-
-    const startTime = Date.now();
-    try {
-      const result = await this.aiService.generateStructuredOutput(options);
-      const latencyMs = Date.now() - startTime;
-      const costEstimate = calculateAICost(result.model, result.promptTokens, result.completionTokens);
-
-      // Record rate limiter usage
-      await this.rateLimiter.recordUsage(options.userId, result.totalTokens);
-
-      // Audit log into database
-      await this.logRequest({
-        userId: options.userId,
-        provider: result.provider,
-        model: result.model,
-        taskType: options.taskType,
-        promptTokens: result.promptTokens,
-        completionTokens: result.completionTokens,
-        latencyMs,
-        status: result.isFallback ? 'FALLBACK' : 'SUCCESS',
-        costEstimate,
-      });
-
-      return {
-        ...result,
-        costEstimate,
-      };
-    } catch (error: any) {
-      const latencyMs = Date.now() - startTime;
-
-      // Log failure in database if not an immediate rate limit exception
-      if (!(error instanceof AIRateLimitError)) {
-        try {
-          await this.logRequest({
-            userId: options.userId,
-            provider: options.preferredProvider || 'GEMINI',
-            model: 'unknown',
-            taskType: options.taskType,
-            promptTokens: 0,
-            completionTokens: 0,
-            latencyMs,
-            status: 'FAILED',
-            costEstimate: 0,
-          });
-        } catch (dbErr) {
-          console.error('Failed to log AI execution failure in database:', dbErr);
-        }
-      }
-
-      throw error;
-    }
+  executeStructuredWithAudit<T>(options: AIExecutionOptions<T>): Promise<AIExecutionResult<T>> {
+    return this.executeWithAudit(options, maxTokens => this.aiService.generateStructuredOutput({ ...options, maxTokens }));
   }
 
-  /**
-   * Executes a free-form AI text task with rate-limiting, latency, token, and database auditing.
-   */
-  async executeTextWithAudit(
-    options: AIExecutionOptions
-  ): Promise<AIExecutionResult<string>> {
-    // 1. Rate limiter check
-    await this.rateLimiter.checkRateLimit(options.userId);
+  executeTextWithAudit(options: AIExecutionOptions): Promise<AIExecutionResult<string>> {
+    return this.executeWithAudit(options, maxTokens => this.aiService.generateText({ ...options, maxTokens }));
+  }
 
-    const startTime = Date.now();
+  private async executeWithAudit<T>(
+    options: AIExecutionOptions,
+    generate: (maxTokens: number) => Promise<AIExecutionResult<T>>
+  ): Promise<AIExecutionResult<T>> {
+    const start = Date.now();
+    let result: AIExecutionResult<T>;
     try {
-      const result = await this.aiService.generateText(options);
-      const latencyMs = Date.now() - startTime;
-      const costEstimate = calculateAICost(result.model, result.promptTokens, result.completionTokens);
-
-      // Record rate limiter usage
-      await this.rateLimiter.recordUsage(options.userId, result.totalTokens);
-
-      // Audit log into database
-      await this.logRequest({
-        userId: options.userId,
-        provider: result.provider,
-        model: result.model,
-        taskType: options.taskType,
-        promptTokens: result.promptTokens,
-        completionTokens: result.completionTokens,
-        latencyMs,
-        status: result.isFallback ? 'FALLBACK' : 'SUCCESS',
-        costEstimate,
-      });
-
-      return {
-        ...result,
-        costEstimate,
-      };
-    } catch (error: any) {
-      const latencyMs = Date.now() - startTime;
-
-      if (!(error instanceof AIRateLimitError)) {
-        try {
-          await this.logRequest({
-            userId: options.userId,
-            provider: options.preferredProvider || 'GEMINI',
-            model: 'unknown',
-            taskType: options.taskType,
-            promptTokens: 0,
-            completionTokens: 0,
-            latencyMs,
-            status: 'FAILED',
-            costEstimate: 0,
-          });
-        } catch (dbErr) {
-          console.error('Failed to log AI execution failure in database:', dbErr);
-        }
+      result = await this.rateLimiter.run(options.userId ?? 'system', options.maxTokens, generate);
+    } catch (error) {
+      if (error instanceof AIRateLimitError) throw error;
+      const usage = error instanceof AISchemaValidationError || error instanceof AIProviderError
+        ? error.usage : undefined;
+      const provider = error instanceof AIProviderError ? error.provider : options.preferredProvider;
+      try {
+        await this.logRequest({
+          userId: options.userId,
+          provider: usage?.provider ?? provider ?? 'GEMINI',
+          model: usage?.model ?? 'unknown',
+          taskType: options.taskType,
+          promptTokens: usage?.promptTokens ?? 0,
+          completionTokens: usage?.completionTokens ?? 0,
+          latencyMs: Date.now() - start,
+          status: 'FAILED',
+          costEstimate: usage?.reportedCost,
+        });
+      } catch {
+        console.error('Failed to record AI execution failure.');
       }
-
       throw error;
     }
+
+    // A persistence error is not a second, failed provider request.
+    const costEstimate = result.reportedCost ?? calculateAICost(result.model, result.promptTokens, result.completionTokens);
+    await this.logRequest({
+      userId: options.userId,
+      provider: result.provider,
+      model: result.model,
+      taskType: options.taskType,
+      promptTokens: result.promptTokens,
+      completionTokens: result.completionTokens,
+      latencyMs: Date.now() - start,
+      status: result.isFallback ? 'FALLBACK' : 'SUCCESS',
+      costEstimate,
+    });
+    return { ...result, costEstimate };
   }
 
   /**

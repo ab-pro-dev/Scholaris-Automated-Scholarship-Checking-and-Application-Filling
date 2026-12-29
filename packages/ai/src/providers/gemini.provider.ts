@@ -5,7 +5,7 @@ import { AIExecutionOptions, RawAIResponse, AIProviderError } from '../types.js'
 
 export class GeminiProvider extends BaseAIProvider {
   readonly name: AIProviderType = 'GEMINI';
-  readonly defaultModel = 'gemini-1.5-flash';
+  readonly defaultModel = 'gemini-3.5-flash-lite';
 
   private genAI: GoogleGenerativeAI | null = null;
   private readonly modelName: string;
@@ -51,27 +51,29 @@ export class GeminiProvider extends BaseAIProvider {
         : [{ role: 'user', parts: [{ text: options.prompt }] }];
 
       const response = await model.generateContent({ contents });
-      const responseText = response.response.text();
-      const usage = response.response.usageMetadata;
-
-      return {
-        rawText: responseText,
-        provider: 'GEMINI',
-        model: this.modelName,
-        promptTokens: usage?.promptTokenCount || 0,
-        completionTokens: usage?.candidatesTokenCount || 0,
-        totalTokens: usage?.totalTokenCount || 0,
-      };
+      const metadata = response.response.usageMetadata;
+      const usage = this.responseUsage(this.modelName,
+        'modelVersion' in response.response ? response.response.modelVersion : undefined,
+        metadata?.promptTokenCount, metadata?.candidatesTokenCount, metadata?.totalTokenCount);
+      // Gemini includes thinking tokens in the total but not the visible candidates.
+      if (metadata?.promptTokenCount !== undefined) {
+        usage.completionTokens = usage.totalTokens - usage.promptTokens;
+      }
+      try {
+        return { rawText: response.response.text(), ...usage };
+      } catch {
+        throw new AIProviderError('GEMINI', 'Gemini returned no usable text.', 500, false, undefined, usage);
+      }
     } catch (err: any) {
+      if (err instanceof AIProviderError) throw err;
       const statusCode = err.status || err.statusCode || (err.message?.includes('429') ? 429 : 500);
       const isRetryable = statusCode === 429 || statusCode >= 500;
 
       throw new AIProviderError(
         'GEMINI',
-        err.message || 'Gemini content generation failed',
+        'Gemini content generation failed',
         statusCode,
-        isRetryable,
-        err
+        isRetryable
       );
     }
   }

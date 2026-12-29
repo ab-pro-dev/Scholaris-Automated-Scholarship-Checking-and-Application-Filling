@@ -6,6 +6,18 @@ Tasks must be executed sequentially following their defined dependencies.
 
 ---
 
+## Scholaris Intelligence Upgrade · Phase 1
+
+- **Completed locally** — Task 1: [Live AI provider verification](PROGRESS.md#phase-1--live-ai-provider-verification-2026-12-29). Each provider independently returned schema-valid synthetic scholarship data through the shared AI service with explicitly loaded root settings. This does not verify automatic failover or deployed routes.
+- **Completed locally** — Task 2: [Shared AI configuration](DEPLOYMENT.md#2-required-production-environment-variables). Verified development settings, provider defaults, overrides, controller wiring and Compose isolation.
+- **Completed locally** — Task 3: Report local, complete, partial and unavailable AI matching separately from outstanding required answers. Verified saved counts, preserved edits and review messages at four widths.
+- **Verified locally** — Task 4: Simulated Gemini 503 triggered live OpenRouter fallback. The valid response passed schema validation and was recorded as OPENROUTER/FALLBACK. Attribution defects found here were addressed in Task 5.
+- **Completed locally** — Task 5: Report the responding model and provider, preserve usage on rejected structured responses, and distinguish audit persistence failures from provider failures.
+- **Completed locally** — Task 6: Verified routed pricing and shared per-process quota controls, including concurrent requests and public fallback. See [operational limits](DEPLOYMENT.md#2-required-production-environment-variables).
+- **Verified locally** — Task 7: [AI privacy findings](PROGRESS.md#phase-1--ai-privacy-verification-2026-12-29). Intercepted provider requests and exercised error logging with synthetic records.
+- **Completed locally** — Task 8: Reduced matching and essay payloads, masked all prompt channels, removed URL secrets and sanitized validation errors. Original synthetic markers were absent on repeat checks. Free-text masking is not a guarantee of anonymity.
+- **Next proposed** — Phase 2: Evaluate scholarship checking against a representative set of known outcomes and source evidence before extending extraction.
+
 ## Orbit frontend redesign
 
 **In progress.** The user chose B · Orbit from the [concept study](design/scholaris-concepts.html) for the entire frontend. Follow the [rollout](DESIGN_SYSTEM.md#orbit-frontend-redesign).

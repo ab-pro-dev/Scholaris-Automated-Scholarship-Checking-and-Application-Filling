@@ -4,6 +4,7 @@ import { AppError, NotFoundError, ForbiddenError } from '@scholaris/shared';
 import { DraftEssayInput } from '@scholaris/validation';
 import { EssayDraftResult } from '@scholaris/types';
 import { AIAuditService } from '../ai/ai-audit.service.js';
+import { studentReplacements } from './student-privacy.js';
 
 export const essayDraftResponseSchema = z.object({
   essayDraft: z.string().min(100),
@@ -59,7 +60,10 @@ export class EssayDrafterService {
     // Retrieve student background
     const [profile, educationRecords, experiences, achievements, languageSkills] =
       await Promise.all([
-        this.prisma.userProfile.findUnique({ where: { userId } }),
+        this.prisma.userProfile.findUnique({
+          where: { userId },
+          select: { fullName: true, firstName: true, lastName: true, address: true, dateOfBirth: true },
+        }),
         this.prisma.educationRecord.findMany({
           where: { userId },
           orderBy: [{ isCurrent: 'desc' }, { endDate: 'desc' }],
@@ -81,10 +85,6 @@ export class EssayDrafterService {
       : null;
 
     const studentContext = {
-      name: profile?.fullName || `${profile?.firstName || ''} ${profile?.lastName || ''}`.trim(),
-      nationality: profile?.nationality,
-      residenceCountry: profile?.residenceCountry,
-      financialBackground: profile?.financialStatement,
       education: educationRecords.map((e) => ({
         degree: e.degree,
         field: e.fieldOfStudy,
@@ -155,6 +155,7 @@ Respond strictly with a JSON object conforming to the requested schema.`;
         'You are an expert scholarship admissions advisor. Draft impactful, strictly grounded personal statements tailored to verified applicant backgrounds.',
       schema: essayDraftResponseSchema,
       anonymize: true,
+      customPIIReplacements: studentReplacements(profile),
       temperature: 0.3,
     });
 

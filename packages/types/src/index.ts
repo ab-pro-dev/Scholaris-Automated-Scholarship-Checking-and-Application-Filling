@@ -375,6 +375,13 @@ export interface SubmissionStatusDTO {
 }
 
 export interface FieldMatchingSummary {
+  /** This run only; excludes preserved student answers and existing drafts. */
+  matching: {
+    aiStatus: 'NOT_USED' | 'UNAVAILABLE' | 'COMPLETED';
+    localMatched: number;
+    aiEligible: number;
+    aiMatched: number;
+  };
   applicationId: string;
   totalFieldsCount: number;
   matchedFieldsCount: number;

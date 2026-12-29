@@ -821,6 +821,13 @@ for (const width of orbitWidths) {
       { fieldId: 'essay', label: 'Personal statement', fieldType: 'TEXTAREA', mappedValue: 'I want to bring mathematics to students in rural schools.', sourceType: 'AI_DRAFT' },
     ];
     const file = { id: 'private-file-id', name: 'Academic CV.pdf', category: 'CV', sizeBytes: 83500 };
+    const outcomes = [
+      ['NOT_USED', 0, 0, 'AI was not used.'],
+      ['UNAVAILABLE', 2, 0, 'AI matching was unavailable.'],
+      ['COMPLETED', 2, 1, 'AI matched 1 of 2 fields.'],
+      ['COMPLETED', 2, 2, 'AI matched 2 of 2 fields.'],
+    ] as const;
+    let matchIndex = 0;
     const writes: string[] = [];
     let preview = false;
     let manual = false;
@@ -860,6 +867,10 @@ for (const width of orbitWidths) {
         case 'PUT missing-info/need-cv':
           fields[3].mappedValue = req.postDataJSON().userResponse;
           return reply({});
+        case 'POST match-fields': {
+          const [aiStatus, aiEligible, aiMatched] = outcomes[matchIndex++];
+          return reply({ matching: { aiStatus, aiEligible, aiMatched, localMatched: 1 }, missingFieldsCount: 1 });
+        }
         case 'POST draft-essay': return reply({ essayDraft: 'Check this example before using it.', aiMetrics: { model: 'private fixture' } });
         case 'POST fill': preview = true; return reply({ jobId: 'job' });
         default: return route.abort();
@@ -870,11 +881,23 @@ for (const width of orbitWidths) {
     const cv = page.getByLabel('Curriculum vitae', { exact: true });
     await cv.locator('option', { hasText: file.name }).waitFor({ state: 'attached' });
     await page.getByText(/AI draft · Check facts/).waitFor();
+    for (const [, , , message] of outcomes) {
+      await button('Run AI Field Match').click();
+      const status = page.getByRole('status').filter({ hasText: message });
+      await status.waitFor();
+      assert.match(await status.innerText(), /Saved information matched 1 field\..*1 required answer is still needed\./);
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      if (process.env.CHECK_SCREENSHOTS && message.includes('unavailable')) {
+        await status.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${process.env.CHECK_SCREENSHOTS}/matching-${width}.png` });
+      }
+    }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     if (process.env.CHECK_SCREENSHOTS) {
       await page.screenshot({ path: `${process.env.CHECK_SCREENSHOTS}/orbit-review-${width}.png`, fullPage: true });
     }
     await cv.selectOption(file.id);
+    assert.ok(await button('Run AI Field Match').isDisabled());
     const city = page.getByLabel('City', { exact: true });
     await city.fill('Hawassa');
     await page.getByLabel('Student name').fill('Hana B.');
@@ -901,6 +924,6 @@ for (const width of orbitWidths) {
     await button('Refresh status').click();
     await page.getByRole('link', { name: /Open scholarship portal/ }).waitFor();
     assert.equal(await button('Sign Digital Consent').count(), 0);
-    assert.deepEqual(writes, ['field-mappings', 'missing-info/need-cv', 'field-mappings', 'draft-essay', 'fill']);
+    assert.deepEqual(writes, [...outcomes.map(() => 'match-fields'), 'field-mappings', 'missing-info/need-cv', 'field-mappings', 'draft-essay', 'fill']);
   });
 }

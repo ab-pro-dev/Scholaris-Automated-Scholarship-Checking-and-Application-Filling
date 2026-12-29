@@ -11,6 +11,7 @@ import {
 } from '../src/modules/scholarships/scholarship-verification.service.js';
 import { ScholarshipFetcherService, FetchedWebContent } from '../src/modules/scholarships/scholarship-fetcher.service.js';
 import { AIAuditService } from '../src/modules/ai/ai-audit.service.js';
+import { sharedAILimiter } from '../src/modules/ai/ai-rate-limiter.js';
 import { BaseAIProvider, AIService, RawAIResponse, AIExecutionOptions } from '@scholaris/ai';
 import { PrismaClient } from '@scholaris/database';
 
@@ -172,6 +173,43 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
 
   describe('Live verification evidence (TASK-037)', () => {
     const url = 'https://awards.example.edu/apply';
+    it('keeps private URL components and page contacts out of public AI checks', async () => {
+      const fetcher = new MockVerificationFetcher();
+      const link = url + '/private-path?token=private-query#private-fragment';
+      const page = await fetcher.fetchSafeContent(link);
+      vi.spyOn(fetcher, 'fetchSafeContent').mockResolvedValue({
+        ...page, cleanText: page.cleanText + ' Contact: student@example.test',
+      });
+      const provider = new MockVerificationAIProvider('GEMINI', 'fixture');
+      provider.setMockJson(JSON.stringify({ verdict: 'UNCERTAIN', summary: 'Check details.' }));
+      const generate = vi.spyOn(provider, 'generate');
+      const result = await checkPublicScholarshipUrl(link, fetcher, new AIService({}, provider));
+      expect(result.checks.aiAnalyzed).toBe(true);
+      const prompt = generate.mock.calls[0][0].prompt;
+      expect(prompt).toContain('awards.example.edu');
+      expect(prompt).toContain('full tuition');
+      expect(prompt).not.toMatch(/private-path|private-query|private-fragment|student@example\.test/);
+    });
+
+    it('keeps public evidence checks available without more AI calls when the public budget is exhausted', async () => {
+      const ai = new AIService({}, new MockVerificationAIProvider('GEMINI', 'fixture'));
+      const generate = vi.spyOn(ai, 'generateText');
+      const fetcher = new MockVerificationFetcher();
+      const baseline = await checkPublicScholarshipUrl(url, fetcher);
+      sharedAILimiter.reset();
+      try {
+        const quota = await sharedAILimiter.getQuotaStatus('public-checker');
+        await sharedAILimiter.run('public-checker', 300, async () => ({
+          provider: 'GEMINI', model: 'fixture', promptTokens: quota.maxTokensPerDay,
+          completionTokens: 0, totalTokens: quota.maxTokensPerDay,
+        }));
+        expect(await checkPublicScholarshipUrl(url, fetcher, ai)).toEqual(baseline);
+        expect(generate).not.toHaveBeenCalled();
+        expect((await sharedAILimiter.getQuotaStatus(randomUUID())).isAllowed).toBe(true);
+      } finally {
+        sharedAILimiter.reset();
+      }
+    });
     it.each([
       ['timeout', new Error('internal timeout details')],
       ['missing page', new AppError('missing', 404)],
@@ -395,13 +433,14 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       expect(result.isEligibleForAutoFill).toBe(true);
 
       // Verify updated database state
-      const updated = await mockPrisma.scholarship.findUnique({ where: { id: scholarship.id } });
+      const updated = await mockPrisma.scholarship.findUnique({ where: { id: scholarship.id }, include: { sources: true } });
       expect(updated?.verificationStatus).toBe('VERIFIED');
       expect(updated?.verificationScore).toBe(95);
       expect(updated?.fundingType).toBe('FULL');
       expect(updated?.deadline).toBeDefined();
 
       const source = updated?.sources[0];
+      if (!source) throw new Error('Expected verification evidence');
       expect(source.institutionMatch).toBe(true);
       expect(source.scamFlagsDetected).toEqual([]);
     });
@@ -451,11 +490,12 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       // Form filling must be STRICTLY PREVENTED for suspicious scholarships!
       expect(result.isEligibleForAutoFill).toBe(false);
 
-      const updated = await mockPrisma.scholarship.findUnique({ where: { id: scamScholarship.id } });
+      const updated = await mockPrisma.scholarship.findUnique({ where: { id: scamScholarship.id }, include: { sources: true } });
       expect(updated?.verificationStatus).toBe('SUSPICIOUS');
       expect(updated?.verificationScore).toBeLessThanOrEqual(30);
 
       const source = updated?.sources[0];
+      if (!source) throw new Error('Expected verification evidence');
       expect(source.scamFlagsDetected).toContain('FEE_REQUIRED');
     });
 

@@ -276,6 +276,47 @@ describe('AI Provider Package (@scholaris/ai)', () => {
     expect(restored).toContain('Abebe Bikila');
   });
 
+  it('isolates placeholders across prompts, history and pre-existing tokens on both providers', async () => {
+    const primary = new MockTestProvider('GEMINI', 'mock', true, '', true);
+    const fallback = new MockTestProvider('OPENROUTER', 'mock', true, '[EMAIL_2] [EMAIL_3] [EMAIL_4] [EMAIL_1]');
+    const calls = [primary, fallback].map(p => vi.spyOn(p, 'generate'));
+    const service = new AIService({}, primary, fallback);
+    const request = {
+      taskType: 'MATCHING' as const, prompt: 'student@example.test [EMAIL_1]',
+      systemPrompt: 'system@example.test', userId: 'private-id',
+      messages: [{ role: 'user' as const, content: 'history@example.test' }],
+      customPIIReplacements: { 'Private Name': '[STUDENT]' },
+    };
+    const masked = await service.generateText(request);
+    expect(masked.data).not.toContain('@');
+    for (const call of calls) {
+      const payload = JSON.stringify(call.mock.calls[0][0]);
+      expect(payload).not.toMatch(/example\.test|private-id|Private Name/);
+      expect(payload).toContain('[EMAIL_4]');
+    }
+    const restored = await service.generateText({ ...request, restorePII: true });
+    expect(restored.data).toBe('student@example.test system@example.test history@example.test [EMAIL_1]');
+  });
+
+  it('strips URL credentials and private components without restoring them', () => {
+    const result = anonymizePII('https://user:pass@example.test/private?token=key#secret Bearer hidden-value');
+    expect(result.anonymizedText).toBe('https://example.test [SECRET]');
+    expect(result.restore(result.anonymizedText)).toBe(result.anonymizedText);
+  });
+
+  it('restores JSON values safely and keeps rejected model values out of errors', async () => {
+    const provider = new MockTestProvider('GEMINI', 'fixture', true, '{"name":"[NAME]"}');
+    const service = new AIService({}, provider);
+    const name = 'Ana "A" Ochoa';
+    const request = { taskType: 'MATCHING' as const, prompt: name, restorePII: true,
+      customPIIReplacements: { [name]: '[NAME]' } };
+    const result = await service.generateStructuredOutput({ ...request, schema: z.object({ name: z.string() }) });
+    expect(result.data.name).toBe(name);
+    const failure = service.generateStructuredOutput({ ...request, schema: z.object({ name: z.enum(['OK']) }) });
+    await expect(failure).rejects.toThrow(AISchemaValidationError);
+    await expect(failure).rejects.not.toThrow('Ochoa');
+  });
+
   it('AIService automatically sanitizes prompt when anonymize option is true', async () => {
     let capturedPrompt = '';
 
@@ -307,6 +348,7 @@ describe('AI Provider Package (@scholaris/ai)', () => {
       prompt: 'Review application for student John Doe with email john.doe@mit.edu.',
       anonymize: true,
       customPIIReplacements: { 'John Doe': '[STUDENT_NAME]' },
+      restorePII: true,
     });
 
     // Verify the LLM provider NEVER saw the real name or email

@@ -39,11 +39,19 @@ openssl rand -base64 48
 | `S3_ACCESS_KEY` / `S3_SECRET_KEY` | Yes | Least-privilege IAM credentials scoped only to `S3_BUCKET`. |
 | `S3_REGION` | Yes | S3 region (e.g., `us-east-1`). |
 | `GEMINI_API_KEY` | Recommended | Primary Google Gemini API key for scholarship verification & field matching. |
+| `GEMINI_MODEL` | Optional | Gemini model ID. Blank uses the provider default, `gemini-3.5-flash-lite`. |
 | `OPENROUTER_API_KEY` | Optional | Fallback LLM provider key if Gemini hits rate limits or downtime. |
+| `OPENROUTER_MODEL` | Optional | OpenRouter model ID. Blank uses `meta-llama/llama-3.3-70b-instruct`. Set `openrouter/free` explicitly to use the free router. |
 | `AI_RATE_LIMIT_PER_MINUTE` | Optional | Per-user AI request cap per minute (default `20`). |
-| `AI_DAILY_TOKEN_LIMIT` | Optional | Daily per-user AI token ceiling (default `100000`). |
+| `AI_DAILY_TOKEN_LIMIT` | Optional | Daily token threshold per student and separately for all public checks (default `100000`; resets at midnight UTC). |
 
 ---
+
+In development, exported variables override `apps/api/.env`. Only the four provider keys and model settings above fall back to the workspace root `.env`. An explicitly empty key disables that provider. Tests and production use injected variables, not the API's development dotenv loader. Production Compose passes both keys and model IDs to the API only. Restart the API after changing settings; recreate the API container for Compose changes. Never expose provider keys through `NEXT_PUBLIC_*`.
+
+AI quotas are in memory per API process. Each student has a separate budget; public checks share one other budget with the same limits and continue without AI when exhausted. Requests reserve a sliding-minute slot and available output capacity before calling the provider. Failures consume a request slot. Actual reported usage replaces the reservation. Prompt tokens can put the last call above the threshold. Restarts reset counters and replicas do not share them; these are not hard billing caps.
+
+Audited costs prefer OpenRouter's reported charge (including zero), then free-route detection or estimated standard rates. See [Gemini pricing](https://aistudio.google.com/docs/pricing#gemini-3.5-flash-lite), [OpenRouter free routing](https://openrouter.ai/openrouter/free) and [Llama 3.3](https://openrouter.ai/meta-llama/llama-3.3-70b-instruct). Estimates for unknown models use a generic rate. Public checks do not write student audit records.
 
 ## 3. Database Migrations & First Boot
 

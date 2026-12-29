@@ -1,7 +1,25 @@
 import { z } from 'zod';
 import dotenv from 'dotenv';
 
-dotenv.config();
+// Keep developer credentials out of tests and production. Explicit environment
+// variables win over apps/api/.env, including an empty key to disable a provider.
+if (!process.env.NODE_ENV || process.env.NODE_ENV === 'development') {
+  dotenv.config({ path: new URL('../../.env', import.meta.url) });
+}
+
+function workspaceAISettings() {
+  if (process.env.NODE_ENV && process.env.NODE_ENV !== 'development') return {};
+  const { parsed = {} } = dotenv.config({
+    path: new URL('../../../../.env', import.meta.url),
+    processEnv: {},
+  });
+  return {
+    GEMINI_API_KEY: parsed.GEMINI_API_KEY,
+    GEMINI_MODEL: parsed.GEMINI_MODEL,
+    OPENROUTER_API_KEY: parsed.OPENROUTER_API_KEY,
+    OPENROUTER_MODEL: parsed.OPENROUTER_MODEL,
+  };
+}
 
 const envSchema = z.object({
   PORT: z.coerce.number().default(3001),
@@ -22,12 +40,12 @@ const envSchema = z.object({
   S3_REGION: z.string().default('us-east-1'),
   S3_FORCE_PATH_STYLE: z.preprocess((val) => val === 'true' || val === true || val === undefined, z.boolean()).default(true),
   // AI Service Configuration
-  GEMINI_API_KEY: z.string().optional(),
-  GEMINI_MODEL: z.string().default('gemini-1.5-flash'),
-  OPENROUTER_API_KEY: z.string().optional(),
-  OPENROUTER_MODEL: z.string().default('meta-llama/llama-3.3-70b-instruct'),
-  AI_RATE_LIMIT_PER_MINUTE: z.coerce.number().default(20),
-  AI_DAILY_TOKEN_LIMIT: z.coerce.number().default(100000),
+  GEMINI_API_KEY: z.string().trim().optional(),
+  GEMINI_MODEL: z.string().trim().optional(),
+  OPENROUTER_API_KEY: z.string().trim().optional(),
+  OPENROUTER_MODEL: z.string().trim().optional(),
+  AI_RATE_LIMIT_PER_MINUTE: z.coerce.number().int().nonnegative().default(20),
+  AI_DAILY_TOKEN_LIMIT: z.coerce.number().int().nonnegative().default(100000),
 });
 
-export const env = envSchema.parse(process.env);
+export const env = envSchema.parse({ ...workspaceAISettings(), ...process.env });

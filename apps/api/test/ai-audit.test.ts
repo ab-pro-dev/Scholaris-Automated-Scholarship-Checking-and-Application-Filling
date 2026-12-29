@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { z } from 'zod';
@@ -164,9 +164,14 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
     });
 
     it('calculates OpenRouter Llama 3.3 70B costs accurately', () => {
-      // Prompt: $0.12 / 1M, Completion: $0.30 / 1M
-      const cost = calculateAICost('meta-llama/llama-3.3-70b-instruct', 1_000_000, 1_000_000);
-      expect(cost).toBe(0.42);
+      expect(calculateAICost('meta-llama/llama-3.3-70b-instruct', 1_000_000, 0)).toBe(0.10);
+      expect(calculateAICost('meta-llama/llama-3.3-70b-instruct', 0, 1_000_000)).toBe(0.32);
+    });
+
+    it('prices Gemini text and recognizes free routes before model lookup', () => {
+      expect(calculateAICost('gemini-3.5-flash-lite', 1000, 2000)).toBe(0.0053);
+      expect(calculateAICost('openrouter/free', 1000, 2000)).toBe(0);
+      expect(calculateAICost('meta-llama/llama-3.3-70b-instruct:free', 1000, 2000)).toBe(0);
     });
 
     it('falls back to default pricing for unrecognized models', () => {
@@ -177,22 +182,55 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
   });
 
   describe('AIRateLimiter & Quota Controls', () => {
+    const usage = (totalTokens: number) => async () => ({
+      provider: 'GEMINI' as const, model: 'fixture', totalTokens, promptTokens: 0, completionTokens: totalTokens,
+    });
+
+    it('shares per-student counters across new audit services without mixing accounts', async () => {
+      const userId = randomUUID();
+      const client = new AIService({}, new MockAIProvider('GEMINI', 'fixture', 'OK'));
+      await new AIAuditService(mockPrisma, client).executeTextWithAudit({ userId, taskType: 'MATCHING', prompt: 'test' });
+      const next = new AIAuditService(mockPrisma, client);
+      expect((await next.getUserUsageStats(userId)).quota).toMatchObject({ requestsInLastMinute: 1, tokensUsedToday: 1500 });
+      expect((await next.getUserUsageStats(randomUUID())).quota.tokensUsedToday).toBe(0);
+    });
+
+    it('reserves output during concurrent requests and releases unused capacity after failure', async () => {
+      const limiter = new AIRateLimiter({ maxTokensPerDay: 10 });
+      const first = limiter.run('a', 100, async limit => {
+        expect(limit).toBe(10);
+        throw new Error('outage');
+      });
+      const second = limiter.run('a', 1, usage(1));
+      await expect(first).rejects.toThrow('outage');
+      await expect(second).rejects.toMatchObject({ limitType: 'DAILY_TOKENS' });
+      await limiter.run('a', 2, usage(2));
+      expect(await limiter.getQuotaStatus('a')).toMatchObject({ tokensUsedToday: 2, requestsInLastMinute: 2 });
+    });
+
+    it('resets tokens at midnight UTC without resetting the sliding minute', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date('2026-12-29T23:59:59Z'));
+        const limiter = new AIRateLimiter({ maxTokensPerDay: 10 });
+        await limiter.run('a', 10, usage(10));
+        expect((await limiter.getQuotaStatus('a')).retryAfterSeconds).toBe(1);
+        vi.advanceTimersByTime(1000);
+        expect(await limiter.getQuotaStatus('a')).toMatchObject({ isAllowed: true, tokensUsedToday: 0, requestsInLastMinute: 1 });
+        vi.advanceTimersByTime(59000);
+        expect((await limiter.getQuotaStatus('a')).requestsInLastMinute).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('permits requests within limits and throws AIRateLimitError when RPM is breached', async () => {
       const limiter = new AIRateLimiter({ maxRequestsPerMinute: 3, maxTokensPerDay: 50_000 });
       const userId = 'user-rpm-test';
 
-      // 3 requests allowed
-      await limiter.checkRateLimit(userId);
-      await limiter.recordUsage(userId, 100);
-
-      await limiter.checkRateLimit(userId);
-      await limiter.recordUsage(userId, 100);
-
-      await limiter.checkRateLimit(userId);
-      await limiter.recordUsage(userId, 100);
-
-      // 4th request must fail with AIRateLimitError
-      await expect(limiter.checkRateLimit(userId)).rejects.toThrow(AIRateLimitError);
+      const requests = Array.from({ length: 4 }, () => limiter.run(userId, 100, usage(100)));
+      await expect(requests[3]).rejects.toThrow(AIRateLimitError);
+      await Promise.all(requests.slice(0, 3));
     });
 
     it('throws AIRateLimitError when daily token limit is reached', async () => {
@@ -200,10 +238,10 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
       const userId = 'user-daily-tokens-test';
 
       // Record 5,000 tokens
-      await limiter.recordUsage(userId, 5_000);
+      await limiter.run(userId, 5000, usage(5000));
 
       // Next check must fail due to DAILY_TOKENS
-      await expect(limiter.checkRateLimit(userId)).rejects.toThrow(
+      await expect(limiter.run(userId, 1, usage(1))).rejects.toThrow(
         /Daily AI token quota reached/
       );
     });
@@ -212,8 +250,8 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
       const limiter = new AIRateLimiter({ maxRequestsPerMinute: 5, maxTokensPerDay: 20_000 });
       const userId = 'user-quota-status-test';
 
-      await limiter.recordUsage(userId, 1500);
-      await limiter.recordUsage(userId, 2500);
+      await limiter.run(userId, 1500, usage(1500));
+      await limiter.run(userId, 2500, usage(2500));
 
       const status = await limiter.getQuotaStatus(userId);
       expect(status.requestsInLastMinute).toBe(2);
@@ -257,6 +295,75 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
       expect(latest.promptTokens).toBe(1000);
       expect(latest.completionTokens).toBe(500);
       expect(latest.costEstimate).toBeGreaterThan(0);
+    });
+
+    it.each(['valid', 'wrong type', 'malformed', 'empty'])('accounts for the configured fallback: %s JSON', async scenario => {
+      const valid = scenario === 'valid';
+      const userId = randomUUID();
+      const calls: string[] = [];
+      vi.resetModules();
+      vi.stubEnv('GEMINI_API_KEY', 'synthetic-primary');
+      vi.stubEnv('GEMINI_MODEL', 'test-primary');
+      vi.stubEnv('OPENROUTER_API_KEY', 'synthetic-secondary');
+      vi.stubEnv('OPENROUTER_MODEL', 'test-router');
+      vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+        const endpoint = new URL(url);
+        if (endpoint.hostname === 'generativelanguage.googleapis.com') {
+          calls.push(endpoint.pathname);
+          return Response.json({ error: { message: 'Synthetic outage' } }, { status: 503 });
+        }
+        calls.push(endpoint.hostname + '/' + JSON.parse(String(init.body)).model);
+        return Response.json({
+          model: 'fixture/model',
+          choices: scenario === 'empty' ? [] : [{ message: { content: scenario === 'malformed' ? 'private invalid response'
+            : JSON.stringify({ minimumGpa: valid ? 3.2 : 'invalid' }) } }],
+          usage: { prompt_tokens: 12, completion_tokens: 6, total_tokens: 18, cost: valid ? 0 : 0.000007 },
+        });
+      });
+      try {
+        const { aiService } = await import('../src/config/ai.js');
+        const { AIAuditService: ConfiguredAudit } = await import('../src/modules/ai/ai-audit.service.js');
+        const audit = new ConfiguredAudit(mockPrisma, aiService);
+        const request = audit.executeStructuredWithAudit({
+          userId, taskType: 'MATCHING', prompt: 'Synthetic GPA requirement',
+          schema: z.object({ minimumGpa: z.number() }),
+        });
+        if (valid) {
+          await expect(request).resolves.toMatchObject({
+            data: { minimumGpa: 3.2 }, provider: 'OPENROUTER', model: 'fixture/model', isFallback: true, totalTokens: 18,
+          });
+        } else {
+          await expect(request).rejects.toMatchObject({
+            name: scenario === 'empty' ? 'AIProviderError' : 'AISchemaValidationError',
+          });
+          await expect(request).rejects.not.toThrow('private invalid response');
+        }
+        expect(calls).toEqual([expect.stringContaining('/models/test-primary:generateContent'), 'openrouter.ai/test-router']);
+        const rows = await mockPrisma.aIRequest.findMany({ where: { userId } });
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({
+          status: valid ? 'FALLBACK' : 'FAILED', provider: 'OPENROUTER', model: 'fixture/model',
+          promptTokens: 12, completionTokens: 6, costEstimate: valid ? 0 : 0.000007,
+        });
+        expect(await audit.getRateLimiter().getQuotaStatus(userId)).toMatchObject({
+          tokensUsedToday: 18, requestsInLastMinute: 1,
+        });
+      } finally {
+        vi.unstubAllGlobals();
+        vi.unstubAllEnvs();
+        vi.resetModules();
+      }
+    });
+
+    it('does not report a second provider failure when audit persistence fails', async () => {
+      const primary = new MockAIProvider('GEMINI', 'fixture', 'Draft');
+      const audit = new AIAuditService(mockPrisma, new AIService({}, primary));
+      const log = vi.spyOn(audit, 'logRequest').mockRejectedValue(new Error('storage unavailable'));
+      await expect(audit.executeTextWithAudit({
+        userId: randomUUID(), taskType: 'MATCHING', prompt: 'Synthetic text',
+      })).rejects.toThrow('storage unavailable');
+      expect(log).toHaveBeenCalledTimes(1);
+      expect(log).toHaveBeenCalledWith(expect.objectContaining({ status: 'SUCCESS' }));
     });
 
     it('records status FALLBACK when primary provider fails and fallback succeeds', async () => {
@@ -308,6 +415,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
       const logs = await mockPrisma.aIRequest.findMany({ where: { userId: testUserId } });
       const latest = logs[logs.length - 1];
       expect(latest.status).toBe('FAILED');
+      expect(latest.provider).toBe('OPENROUTER');
     });
 
     it('getUserUsageStats returns aggregated metrics and grouped breakdowns', async () => {

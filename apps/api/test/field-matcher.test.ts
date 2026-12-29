@@ -355,6 +355,7 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
       await expect(matcher.matchApplicationFields(id, studentUserId, 'automatic'))
         .rejects.toMatchObject({ code: 'MATCHING_UNAVAILABLE' });
       const summary = await matcher.matchApplicationFields(id, studentUserId);
+      expect(summary.matching).toMatchObject({ localMatched: 0, aiMatched: 0 });
       expect(summary.missingFieldsCount).toBe(4);
       expect(mappings()).toHaveLength(7);
       expect(questions()).toHaveLength(5);
@@ -379,6 +380,7 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
     });
     const matcher = new FieldMatcherService(mockPrisma);
     const matched = await matcher.matchApplicationFields(id, studentUserId, 'automatic');
+    expect(matched.matching).toEqual({ aiStatus: 'NOT_USED', localMatched: 1, aiEligible: 0, aiMatched: 0 });
     expect(matched.status).toBe('READY_FOR_REVIEW');
     const saved = fieldMappingsTable.get(matched.mappings[0].id);
     Object.assign(saved, { isEditedByUser: true, mappedValue: '' });
@@ -399,6 +401,35 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
       expect(applicationsTable.get(id).status).toBe(status);
     }
   );
+
+  it.each(['complete', 'partial', 'unavailable'])('reports %s AI matching separately from local matches', async scenario => {
+    const id = randomUUID();
+    const scholarshipId = randomUUID();
+    scholarshipsTable.set(scholarshipId, { verificationStatus: 'VERIFIED' });
+    applicationsTable.set(id, { id, userId: studentUserId, scholarshipId, status: 'DRAFT' });
+    const keys = ['first_name', 'honors_awards'];
+    if (scenario === 'partial') keys.push('gre_score');
+    for (const fieldKey of keys) {
+      const fieldId = randomUUID();
+      applicationFieldsTable.set(fieldId, {
+        id: fieldId, applicationId: id, fieldKey, label: fieldKey, fieldType: 'TEXT', isRequired: true,
+      });
+    }
+    const ai = vi.spyOn(mockAiAuditService, 'executeStructuredWithAudit');
+    try {
+      if (scenario === 'unavailable') ai.mockRejectedValueOnce(new Error('private provider detail'));
+      const matcher = new FieldMatcherService(mockPrisma, mockAiAuditService);
+      const summary = await matcher.matchApplicationFields(id, studentUserId);
+      expect(summary.matching).toEqual({
+        aiStatus: scenario === 'unavailable' ? 'UNAVAILABLE' : 'COMPLETED',
+        localMatched: 1, aiEligible: keys.length - 1, aiMatched: scenario === 'unavailable' ? 0 : 1,
+      });
+      expect(summary.missingFieldsCount).toBe(scenario === 'complete' ? 0 : 1);
+      expect(JSON.stringify(summary)).not.toContain('private provider detail');
+    } finally {
+      ai.mockRestore();
+    }
+  });
 
   it('accurately matches standard profile fields to application controls with high confidence and source attribution', async () => {
     const scholarshipId = randomUUID();
@@ -486,6 +517,7 @@ describe('AI Semantic Field Matching Engine & Application Management (TASK-024)'
 
     expect(summary.applicationId).toBe(appId);
     expect(summary.totalFieldsCount).toBe(6);
+    expect(summary.matching).toEqual({ aiStatus: 'NOT_USED', localMatched: 5, aiEligible: 0, aiMatched: 0 });
     expect(summary.matchedFieldsCount).toBe(5); // first_name, last_name, gpa, field_of_study, transcript
     expect(summary.missingFieldsCount).toBe(1); // personal statement essay requires student input
 

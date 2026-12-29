@@ -3,9 +3,9 @@ import { AIProviderType, AITaskType } from '@scholaris/types';
 
 export interface AIServiceConfig {
   geminiApiKey?: string;
-  geminiModel?: string; // Default: 'gemini-1.5-flash'
+  geminiModel?: string;
   openRouterApiKey?: string;
-  openRouterModel?: string; // Default: 'meta-llama/llama-3.3-70b-instruct'
+  openRouterModel?: string;
   timeoutMs?: number; // Default: 30000ms
 }
 
@@ -25,17 +25,20 @@ export interface AIExecutionOptions<T = unknown> {
   userId?: string;
   preferredProvider?: AIProviderType;
   /**
-   * If true, automatically anonymizes sensitive PII (emails, phone, IDs, passports) before calling LLM.
+   * @deprecated Masking is always enabled, including history and system prompts.
    */
   anonymize?: boolean;
+  /** Only for trusted output destinations; disabled by default. */
+  restorePII?: boolean;
   /**
    * Optional custom replacement map for anonymization (e.g. { "Abebe Bikila": "[STUDENT_NAME]" })
    */
   customPIIReplacements?: Record<string, string>;
 }
 
-export interface RawAIResponse {
-  rawText: string;
+export interface AIUsage {
+  /** Provider-reported USD cost, when available. Zero is a valid charge. */
+  reportedCost?: number;
   provider: AIProviderType;
   model: string;
   promptTokens: number;
@@ -43,16 +46,14 @@ export interface RawAIResponse {
   totalTokens: number;
 }
 
-export interface AIExecutionResult<T = unknown> {
-  data: T;
+export interface RawAIResponse extends AIUsage {
   rawText: string;
-  provider: AIProviderType;
-  model: string;
+}
+
+export interface AIExecutionResult<T = unknown> extends RawAIResponse {
+  data: T;
   taskType: AITaskType;
   latencyMs: number;
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
   isFallback: boolean;
   costEstimate?: number;
 }
@@ -63,7 +64,8 @@ export class AIProviderError extends Error {
     message: string,
     public readonly statusCode?: number,
     public readonly isRetryable: boolean = true,
-    public readonly originalError?: unknown
+    public readonly originalError?: unknown,
+    public readonly usage?: AIUsage
   ) {
     super(`[${provider}] ${message}`);
     this.name = 'AIProviderError';
@@ -71,7 +73,7 @@ export class AIProviderError extends Error {
 }
 
 export class AISchemaValidationError extends Error {
-  constructor(message: string, public readonly zodErrors?: unknown) {
+  constructor(message: string, public readonly zodErrors?: unknown, public readonly usage?: AIUsage) {
     super(`AI Output Schema Validation Failed: ${message}`);
     this.name = 'AISchemaValidationError';
   }

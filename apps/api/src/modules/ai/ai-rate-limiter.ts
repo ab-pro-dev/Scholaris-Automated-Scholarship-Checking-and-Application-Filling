@@ -1,3 +1,6 @@
+import { AIProviderError, AISchemaValidationError, type AIUsage } from '@scholaris/ai';
+import { env } from '../../config/env.js';
+
 /**
  * AI Request & Token Rate Limiter
  * Guards against accidental runaway loops and LLM billing spikes.
@@ -33,125 +36,103 @@ export class AIRateLimiter {
   private readonly maxRPM: number;
   private readonly maxDailyTokens: number;
 
-  // In-memory sliding window storage: userId -> timestamps (ms)
-  private requestTimestamps = new Map<string, number[]>();
-
-  // In-memory daily token usage: `${userId}:${yyyy-mm-dd}` -> tokens
-  private dailyTokens = new Map<string, number>();
+  private readonly counters = new Map<string, {
+    timestamps: number[]; used: number; reserved: number; day: number;
+  }>();
+  private nextCleanup = 0;
 
   constructor(config: AIRateLimiterConfig = {}) {
     this.maxRPM = config.maxRequestsPerMinute ?? 20;
     this.maxDailyTokens = config.maxTokensPerDay ?? 100_000;
   }
 
-  private getTodayKey(userId: string): string {
-    const today = new Date().toISOString().split('T')[0];
-    return `${userId}:${today}`;
-  }
-
-  /**
-   * Cleans timestamps older than 60 seconds for a user
-   */
-  private cleanOldTimestamps(userId: string, now: number): number[] {
-    const timestamps = this.requestTimestamps.get(userId) || [];
-    const oneMinuteAgo = now - 60_000;
-    const fresh = timestamps.filter((t) => t > oneMinuteAgo);
-    this.requestTimestamps.set(userId, fresh);
-    return fresh;
-  }
-
-  /**
-   * Checks whether the user is permitted to make an AI request.
-   * Throws AIRateLimitError if limits are breached.
-   */
-  async checkRateLimit(userId?: string): Promise<void> {
-    if (!userId) {
-      return; // Anonymous/system tasks without user context bypass user quotas
+  private current(userId: string, now: number) {
+    const day = Math.floor(now / 86_400_000);
+    if (now >= this.nextCleanup) {
+      for (const [id, entry] of this.counters) {
+        if (entry.day !== day && !entry.reserved && !entry.timestamps.some(t => t > now - 60_000)) {
+          this.counters.delete(id);
+        }
+      }
+      this.nextCleanup = now + 60_000;
     }
+    const entry = this.counters.get(userId) ?? { timestamps: [], used: 0, reserved: 0, day };
+    entry.timestamps = entry.timestamps.filter(t => t > now - 60_000);
+    if (entry.day !== day) {
+      entry.day = day;
+      entry.used = 0;
+    }
+    return entry;
+  }
 
+  private available(userId: string, now: number) {
+    const entry = this.current(userId, now);
+    if (entry.timestamps.length >= this.maxRPM) {
+      const retry = Math.ceil(((entry.timestamps[0] ?? now) + 60_000 - now) / 1000);
+      throw new AIRateLimitError('AI rate limit exceeded. Please try again later.', retry, 'RPM');
+    }
+    if (entry.used + entry.reserved >= this.maxDailyTokens) {
+      const retry = entry.reserved ? 1 : Math.ceil((86_400_000 - now % 86_400_000) / 1000);
+      throw new AIRateLimitError('Daily AI token quota reached. Try again later.', retry, 'DAILY_TOKENS');
+    }
+    return entry;
+  }
+
+  /** Reserve before the first await. A failed attempt still consumes its RPM slot. */
+  async run<T extends AIUsage>(userId: string, maxTokens: number | undefined,
+    generate: (limit: number) => Promise<T>): Promise<T> {
+    if (maxTokens !== undefined && (!Number.isSafeInteger(maxTokens) || maxTokens <= 0)) {
+      throw new RangeError('AI output limit must be a positive integer.');
+    }
     const now = Date.now();
-    const freshTimestamps = this.cleanOldTimestamps(userId, now);
-
-    // 1. Check Requests Per Minute (RPM)
-    if (freshTimestamps.length >= this.maxRPM) {
-      const oldestInWindow = freshTimestamps[0];
-      const retryAfterSeconds = Math.max(1, Math.ceil((oldestInWindow + 60_000 - now) / 1000));
-      throw new AIRateLimitError(
-        `AI rate limit exceeded: Maximum ${this.maxRPM} requests per minute. Please try again in ${retryAfterSeconds}s.`,
-        retryAfterSeconds,
-        'RPM'
-      );
-    }
-
-    // 2. Check Daily Token Limit
-    const todayKey = this.getTodayKey(userId);
-    const tokensToday = this.dailyTokens.get(todayKey) || 0;
-    if (tokensToday >= this.maxDailyTokens) {
-      // Calculate seconds until midnight UTC
-      const tomorrowMidnight = new Date();
-      tomorrowMidnight.setUTCHours(24, 0, 0, 0);
-      const retryAfterSeconds = Math.max(1, Math.ceil((tomorrowMidnight.getTime() - now) / 1000));
-
-      throw new AIRateLimitError(
-        `Daily AI token quota reached: You have consumed ${tokensToday.toLocaleString()} / ${this.maxDailyTokens.toLocaleString()} tokens today. Quota resets at midnight UTC.`,
-        retryAfterSeconds,
-        'DAILY_TOKENS'
-      );
+    const entry = this.available(userId, now);
+    const limit = Math.min(maxTokens ?? 4096, this.maxDailyTokens - entry.used - entry.reserved);
+    entry.timestamps.push(now);
+    entry.reserved += limit;
+    this.counters.set(userId, entry);
+    let tokens = 0;
+    try {
+      const result = await generate(limit);
+      tokens = result.totalTokens;
+      return result;
+    } catch (error) {
+      if (error instanceof AISchemaValidationError || error instanceof AIProviderError) {
+        tokens = error.usage?.totalTokens ?? 0;
+      }
+      throw error;
+    } finally {
+      entry.reserved -= limit;
+      if (entry.day === Math.floor(now / 86_400_000)) entry.used += tokens;
     }
   }
 
-  /**
-   * Records a successfully initiated or completed AI request
-   */
-  async recordUsage(userId?: string, tokensConsumed: number = 0): Promise<void> {
-    if (!userId) {
-      return;
-    }
-
-    const now = Date.now();
-    const timestamps = this.cleanOldTimestamps(userId, now);
-    timestamps.push(now);
-    this.requestTimestamps.set(userId, timestamps);
-
-    if (tokensConsumed > 0) {
-      const todayKey = this.getTodayKey(userId);
-      const current = this.dailyTokens.get(todayKey) || 0;
-      this.dailyTokens.set(todayKey, current + tokensConsumed);
-    }
-  }
-
-  /**
-   * Returns current quota and usage status for a user
-   */
   async getQuotaStatus(userId: string): Promise<AIQuotaStatus> {
     const now = Date.now();
-    const freshTimestamps = this.cleanOldTimestamps(userId, now);
-    const todayKey = this.getTodayKey(userId);
-    const tokensToday = this.dailyTokens.get(todayKey) || 0;
-
-    const isRpmOk = freshTimestamps.length < this.maxRPM;
-    const isTokensOk = tokensToday < this.maxDailyTokens;
-
+    const entry = this.current(userId, now);
     let retryAfterSeconds: number | undefined;
-    if (!isRpmOk && freshTimestamps.length > 0) {
-      retryAfterSeconds = Math.max(1, Math.ceil((freshTimestamps[0] + 60_000 - now) / 1000));
+    try {
+      this.available(userId, now);
+    } catch (error) {
+      if (!(error instanceof AIRateLimitError)) throw error;
+      retryAfterSeconds = error.retryAfterSeconds;
     }
-
     return {
-      requestsInLastMinute: freshTimestamps.length,
+      requestsInLastMinute: entry.timestamps.length,
       maxRequestsPerMinute: this.maxRPM,
-      tokensUsedToday: tokensToday,
+      tokensUsedToday: entry.used,
       maxTokensPerDay: this.maxDailyTokens,
-      isAllowed: isRpmOk && isTokensOk,
+      isAllowed: retryAfterSeconds === undefined,
       retryAfterSeconds,
     };
   }
 
-  /**
-   * Clears in-memory history (useful for test resets)
-   */
   reset(): void {
-    this.requestTimestamps.clear();
-    this.dailyTokens.clear();
+    this.counters.clear();
   }
 }
+
+// The API constructs audit services per request; their quota must outlive each instance.
+export const sharedAILimiter = new AIRateLimiter({
+  maxRequestsPerMinute: env.AI_RATE_LIMIT_PER_MINUTE,
+  maxTokensPerDay: env.AI_DAILY_TOKEN_LIMIT,
+});

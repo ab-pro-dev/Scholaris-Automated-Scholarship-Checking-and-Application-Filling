@@ -3,15 +3,29 @@ import { AIProviderType } from '@scholaris/types';
 import { BaseAIProvider } from './providers/base.provider.js';
 import { GeminiProvider } from './providers/gemini.provider.js';
 import { OpenRouterProvider } from './providers/openrouter.provider.js';
-import { anonymizePII, deAnonymizePII } from './anonymizer.js';
+import { createPromptMasker } from './anonymizer.js';
 import {
   AIServiceConfig,
   AIExecutionOptions,
   AIExecutionResult,
+  AIUsage,
   RawAIResponse,
   AIProviderError,
   AISchemaValidationError,
 } from './types.js';
+
+function prepareRequest(options: AIExecutionOptions) {
+  const { prompt, systemPrompt, messages, customPIIReplacements, userId: _userId, restorePII, ...rest } = options;
+  const masker = createPromptMasker([prompt, systemPrompt ?? '', ...(messages ?? []).map(m => m.content)],
+    { customReplacements: customPIIReplacements });
+  const request = {
+    ...rest,
+    prompt: masker.mask(prompt),
+    systemPrompt: systemPrompt && masker.mask(systemPrompt),
+    messages: messages?.map(({ role, content }) => ({ role, content: masker.mask(content) })),
+  };
+  return { request, restore: restorePII ? masker.restore : (text: string) => text };
+}
 
 export class AIService {
   private primaryProvider: BaseAIProvider;
@@ -42,49 +56,25 @@ export class AIService {
       throw new Error('generateStructuredOutput requires a valid Zod schema in options.schema');
     }
 
-    let prompt = options.prompt;
-    let systemPrompt = options.systemPrompt;
-    let piiMapping: Record<string, string> = {};
-
-    if (options.anonymize) {
-      const anonPrompt = anonymizePII(prompt, {
-        customReplacements: options.customPIIReplacements,
-      });
-      prompt = anonPrompt.anonymizedText;
-      piiMapping = { ...anonPrompt.mapping };
-
-      if (systemPrompt) {
-        const anonSys = anonymizePII(systemPrompt, {
-          customReplacements: options.customPIIReplacements,
-        });
-        systemPrompt = anonSys.anonymizedText;
-        piiMapping = { ...piiMapping, ...anonSys.mapping };
-      }
-    }
-
-    // Enhance prompt to mandate strict JSON output without markdown wrapper if supported
-    const enhancedOptions: AIExecutionOptions<T> = {
-      ...options,
-      prompt,
-      systemPrompt: `${systemPrompt || ''}\nIMPORTANT: You must respond ONLY with a raw valid JSON object matching the requested schema. Do not enclose in markdown blocks.`.trim(),
-    };
+    const { request, restore } = prepareRequest(options);
+    request.systemPrompt = `${request.systemPrompt || ''}\nIMPORTANT: You must respond ONLY with a raw valid JSON object matching the requested schema. Do not enclose in markdown blocks.`.trim();
 
     const startTime = Date.now();
-    const { rawResponse, isFallback } = await this.executeWithFailover(enhancedOptions);
+    const { rawResponse, isFallback } = await this.executeWithFailover(request);
     const latencyMs = Date.now() - startTime;
 
-    // Restore PII placeholders if anonymization was used
-    let processedRawText = rawResponse.rawText;
-    if (options.anonymize && Object.keys(piiMapping).length > 0) {
-      processedRawText = deAnonymizePII(processedRawText, piiMapping);
-    }
+    const processedRawText = rawResponse.rawText;
 
     // Parse and validate against Zod schema
-    const parsedData = this.parseAndValidateSchema(processedRawText, options.schema);
+    const { provider, model, promptTokens, completionTokens, totalTokens } = rawResponse;
+    const parsedData = this.parseAndValidateSchema(processedRawText, options.schema, {
+      provider, model, promptTokens, completionTokens, totalTokens, reportedCost: rawResponse.reportedCost,
+    }, restore);
 
     return {
       data: parsedData,
-      rawText: processedRawText,
+      reportedCost: rawResponse.reportedCost,
+      rawText: options.restorePII ? JSON.stringify(parsedData) : processedRawText,
       provider: rawResponse.provider,
       model: rawResponse.model,
       taskType: options.taskType,
@@ -102,43 +92,17 @@ export class AIService {
   async generateText(
     options: AIExecutionOptions
   ): Promise<AIExecutionResult<string>> {
-    let prompt = options.prompt;
-    let systemPrompt = options.systemPrompt;
-    let piiMapping: Record<string, string> = {};
-
-    if (options.anonymize) {
-      const anonPrompt = anonymizePII(prompt, {
-        customReplacements: options.customPIIReplacements,
-      });
-      prompt = anonPrompt.anonymizedText;
-      piiMapping = { ...anonPrompt.mapping };
-
-      if (systemPrompt) {
-        const anonSys = anonymizePII(systemPrompt, {
-          customReplacements: options.customPIIReplacements,
-        });
-        systemPrompt = anonSys.anonymizedText;
-        piiMapping = { ...piiMapping, ...anonSys.mapping };
-      }
-    }
-
-    const enhancedOptions: AIExecutionOptions = {
-      ...options,
-      prompt,
-      systemPrompt,
-    };
+    const { request, restore } = prepareRequest(options);
 
     const startTime = Date.now();
-    const { rawResponse, isFallback } = await this.executeWithFailover(enhancedOptions);
+    const { rawResponse, isFallback } = await this.executeWithFailover(request);
     const latencyMs = Date.now() - startTime;
 
-    let processedRawText = rawResponse.rawText;
-    if (options.anonymize && Object.keys(piiMapping).length > 0) {
-      processedRawText = deAnonymizePII(processedRawText, piiMapping);
-    }
+    const processedRawText = restore(rawResponse.rawText);
 
     return {
       data: processedRawText,
+      reportedCost: rawResponse.reportedCost,
       rawText: processedRawText,
       provider: rawResponse.provider,
       model: rawResponse.model,
@@ -172,10 +136,13 @@ export class AIService {
       try {
         const rawResponse = await primary.generate(options);
         return { rawResponse, isFallback: false };
-      } catch (err: any) {
-        console.warn(
-          `Primary AI provider [${primary.name}] failed: ${err.message}. Initiating fallback to [${fallback.name}].`
-        );
+      } catch (err) {
+        if (!fallback.isAvailable()) {
+          const failure = err instanceof AIProviderError ? err : undefined;
+          throw new AIProviderError(primary.name, 'Primary AI provider failed; no fallback configured.',
+            failure?.statusCode, false, undefined, failure?.usage);
+        }
+        console.warn(`Primary AI provider [${primary.name}] failed. Trying [${fallback.name}].`);
       }
     } else {
       console.warn(
@@ -188,13 +155,15 @@ export class AIService {
       try {
         const rawResponse = await fallback.generate(options);
         return { rawResponse, isFallback: true };
-      } catch (err: any) {
+      } catch (err) {
+        const failure = err instanceof AIProviderError ? err : undefined;
         throw new AIProviderError(
           fallback.name,
-          `Both primary and fallback AI providers failed. Fallback error: ${err.message}`,
-          err.statusCode,
+          'Fallback AI provider failed.',
+          failure?.statusCode,
           false,
-          err
+          undefined,
+          failure?.usage
         );
       }
     }
@@ -210,7 +179,8 @@ export class AIService {
   /**
    * Cleans potential markdown fencing and parses JSON against the given Zod schema.
    */
-  private parseAndValidateSchema<T>(rawText: string, schema: z.ZodSchema<T>): T {
+  private parseAndValidateSchema<T>(rawText: string, schema: z.ZodSchema<T>, usage: AIUsage,
+    restore: (value: string) => string): T {
     let cleanJson = rawText.trim();
 
     // Strip markdown JSON fencing if present
@@ -224,19 +194,14 @@ export class AIService {
 
     let parsed: unknown;
     try {
-      parsed = JSON.parse(cleanJson);
-    } catch (parseErr: any) {
-      throw new AISchemaValidationError(
-        `Response could not be parsed as JSON: ${parseErr.message}\nRaw Content:\n${rawText}`
-      );
+      parsed = JSON.parse(cleanJson, (_, value) => typeof value === 'string' ? restore(value) : value);
+    } catch {
+      throw new AISchemaValidationError('Response could not be parsed as JSON.', undefined, usage);
     }
 
     const validation = schema.safeParse(parsed);
     if (!validation.success) {
-      throw new AISchemaValidationError(
-        validation.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join(', '),
-        validation.error.flatten()
-      );
+      throw new AISchemaValidationError('Response did not match the expected schema.', undefined, usage);
     }
 
     return validation.data;

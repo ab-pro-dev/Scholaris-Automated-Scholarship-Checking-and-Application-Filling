@@ -72,57 +72,56 @@ export class OpenRouterProvider extends BaseAIProvider {
       });
 
       if (!response.ok) {
-        const errorText = await response.text();
+        await response.body?.cancel();
         const statusCode = response.status;
         const isRetryable = statusCode === 429 || statusCode >= 500;
 
         throw new AIProviderError(
           'OPENROUTER',
-          `OpenRouter API error (${statusCode}): ${errorText}`,
+          `OpenRouter API error (${statusCode})`,
           statusCode,
           isRetryable
         );
       }
 
       const json = (await response.json()) as {
+        model?: string;
         choices?: Array<{ message?: { content?: string } }>;
         usage?: {
+          cost?: number;
           prompt_tokens?: number;
           completion_tokens?: number;
           total_tokens?: number;
         };
       };
       const choice = json.choices?.[0];
+      const usage = this.responseUsage(this.modelName, json.model, json.usage?.prompt_tokens,
+        json.usage?.completion_tokens, json.usage?.total_tokens);
+      const cost = json.usage?.cost;
+      if (typeof cost === 'number' && Number.isFinite(cost) && cost >= 0) usage.reportedCost = cost;
+      else if (this.modelName === 'openrouter/free' || this.modelName.endsWith(':free')) usage.reportedCost = 0;
 
       if (!choice || !choice.message?.content) {
         throw new AIProviderError(
           'OPENROUTER',
           'OpenRouter returned an empty candidate response',
           500,
-          true
+          true,
+          undefined,
+          usage
         );
       }
 
-      const usage = json.usage;
-
-      return {
-        rawText: choice.message.content,
-        provider: 'OPENROUTER',
-        model: this.modelName,
-        promptTokens: usage?.prompt_tokens || 0,
-        completionTokens: usage?.completion_tokens || 0,
-        totalTokens: usage?.total_tokens || 0,
-      };
+      return { rawText: choice.message.content, ...usage };
     } catch (err: any) {
       if (err instanceof AIProviderError) {
         throw err;
       }
       throw new AIProviderError(
         'OPENROUTER',
-        err.message || 'Network error communicating with OpenRouter',
+        'Network error communicating with OpenRouter',
         0,
-        true,
-        err
+        true
       );
     }
   }
