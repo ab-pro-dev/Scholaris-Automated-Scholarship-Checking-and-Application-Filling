@@ -24,6 +24,12 @@ The client allows 12 seconds to acquire the lock and 10 seconds for the refresh 
 
 Browsers without Web Locks retain per-tab coordination. They may send duplicate refreshes. No path retries a protected write. The lock does not cover sign-in or logout, make local storage atomic or implement cookie rotation.
 
+### Web Lock handoff and storage delivery (2026-12-29)
+
+Chrome can grant a waiting tab the lock before that tab sees the previous holder’s local storage writes. If the refresh revision is unchanged, the reusable JWT client holds the lock while listening for a refresh or login revision change, or a storage clear. It uses a 75 ms fallback timer so an uncontended caller or a waiter behind a closed tab can proceed. It then rechecks the session and reads the result marker from storage. Events only wake the waiter. Their payloads never authorize a request.
+
+An uncontended refresh pays the timer delay. Browser scheduling can delay timers, and storage updates arriving after the fallback may still allow a duplicate request. Cookie sessions and the unlocked fallback do not use this wait.
+
 ## TASK-042Y · Run the built-client regression suite
 
 From the repository root, build the current web source and run the [Playwright checks](../apps/browser-worker/test/built-web-auth.ts).

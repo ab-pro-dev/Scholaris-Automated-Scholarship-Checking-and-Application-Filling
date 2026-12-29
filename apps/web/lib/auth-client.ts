@@ -352,6 +352,24 @@ function refreshAccessToken(session: SessionSnapshot): Promise<string> {
   return result;
 }
 
+// Chromium can grant a Web Lock before this renderer sees the previous
+// holder's localStorage writes. Listen for the result marker, written last.
+// A first caller or a waiter behind a closed tab must still be able to renew.
+function waitForRefreshPublication(): Promise<void> {
+  return new Promise(resolve => {
+    function finish() {
+      clearTimeout(timer);
+      window.removeEventListener('storage', onStorage);
+      resolve();
+    }
+    function onStorage(event: StorageEvent) {
+      if (event.key === REFRESH_REVISION_KEY || event.key === REVISION_KEY || event.key === null) finish();
+    }
+    const timer = setTimeout(finish, 75);
+    window.addEventListener('storage', onStorage);
+  });
+}
+
 async function coordinateRefresh(session: SessionSnapshot): Promise<string> {
   if (!session.refreshToken) throw new Error('UNAUTHORIZED');
   if (cookieMode) return serialized(async () => {
@@ -388,6 +406,10 @@ async function coordinateRefresh(session: SessionSnapshot): Promise<string> {
       acquired = true;
       clearTimeout(timer);
       session.assertCurrent();
+      if (localStorage.getItem(REFRESH_REVISION_KEY) === session.refreshRevision) {
+        await waitForRefreshPublication();
+        session.assertCurrent();
+      }
       const latest = localStorage.getItem(REFRESH_REVISION_KEY);
       if (latest !== session.refreshRevision) {
         const current = getStoredAccessToken();

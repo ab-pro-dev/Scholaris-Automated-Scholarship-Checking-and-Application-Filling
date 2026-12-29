@@ -464,6 +464,37 @@ test('queued GET reuses a sibling renewal even if the JWT bytes repeat', async (
   assert.deepEqual(calls, ['GET /a', 'GET /a']);
 });
 
+for (const result of ['success', 'outage', 'account change'] as const) {
+  test('queued refresh sees delayed storage after lock handoff: ' + result, async () => {
+    const lock = queueLock();
+    replies.push(401, 200, 200);
+    const pending = authenticatedFetch('/a');
+    await lock.waiting;
+    lock.enter();
+    // Chromium can grant the lock before propagating the previous holder's writes.
+    const delivered = new Promise<void>(resolve => setTimeout(() => {
+      if (result === 'account change') {
+        switchAccount();
+      } else {
+        if (result === 'success') storage.set(access, 'sibling');
+        storage.set(refreshRevision, result === 'success' ? 'ok:sibling' : 'failed:sibling');
+      }
+      const key = result === 'account change' ? revision : refreshRevision;
+      window.dispatchEvent(Object.assign(new Event('storage'), { key }));
+      resolve();
+    }, 0));
+    const [outcome] = await Promise.allSettled([pending, delivered]);
+    assert.deepEqual(calls, result === 'success' ? ['GET /a', 'GET /a'] : ['GET /a']);
+    if (result === 'success') {
+      assert.deepEqual(outcome, { status: 'fulfilled', value: 'Bearer sibling' });
+    } else {
+      assert.equal(outcome.status, 'rejected');
+      if (result === 'outage') assert.equal(outcome.reason.name, 'RefreshUnavailableError');
+      else assert.match(outcome.reason.message, /Session changed/);
+    }
+  });
+}
+
 test('a queued submission checks the login again before dispatch', async () => {
   storage.delete(access);
   const lock = queueLock();
