@@ -1,5 +1,9 @@
 # Scholaris design system
 
+## Deadline reminders
+
+Show the published calendar day with “Time not listed” when a cutoff is unknown. Display exact cutoffs in the browser's local time with a zone label. Keep reminder text separate from application status. A passed deadline changes the reminder and leaves the application accessible for review. The dashboard highlights the nearest actionable deadline within seven days and links to the tracker for passed dates.
+
 ## Orbit frontend redesign
 
 Open [the offline concept preview](design/scholaris-concepts.html) in a browser. Use the top controls to compare the landing page and dashboard. The controls belong to the study only. All student records and reports are examples. The preview makes no network requests. The user selected B · Orbit for all screens. The other options remain for comparison.

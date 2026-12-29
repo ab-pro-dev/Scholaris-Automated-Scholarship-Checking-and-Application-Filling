@@ -4,6 +4,8 @@ import { AppError } from '@scholaris/shared';
 export interface FetchedWebContent {
   html: string;
   cleanText: string;
+  /** Body text for positive verification only. Fraud checks still use cleanText. */
+  evidenceText?: string;
   title: string;
   metaDescription?: string;
   finalUrl: string;
@@ -117,7 +119,7 @@ export class ScholarshipFetcherService {
         const html = bodyBuffer.toString('utf-8');
 
         // 7. Parse metadata & clean text
-        const { title, metaDescription, cleanText } = this.extractHtmlMetadata(
+        const { title, metaDescription, cleanText, evidenceText } = this.extractHtmlMetadata(
           html,
           validation.hostname
         );
@@ -125,6 +127,7 @@ export class ScholarshipFetcherService {
         return {
           html,
           cleanText,
+          evidenceText,
           title,
           metaDescription,
           finalUrl: currentUrl,
@@ -195,7 +198,7 @@ export class ScholarshipFetcherService {
   private extractHtmlMetadata(
     html: string,
     fallbackDomain: string
-  ): { title: string; metaDescription?: string; cleanText: string } {
+  ): Pick<FetchedWebContent, 'title' | 'metaDescription' | 'cleanText' | 'evidenceText'> {
     let title = '';
     let metaDescription: string | undefined;
 
@@ -221,10 +224,12 @@ export class ScholarshipFetcherService {
     }
 
     // Clean text snippet: strip scripts, styles, tags, normalize whitespace
-    let cleanText = html
+    const visibleHtml = html
       .replace(/<script\b[^<]*(?:(?!<\/script>)<[^<]*)*<\/script>/gi, ' ')
       .replace(/<style\b[^<]*(?:(?!<\/style>)<[^<]*)*<\/style>/gi, ' ')
-      .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, ' ')
+      .replace(/<noscript\b[^<]*(?:(?!<\/noscript>)<[^<]*)*<\/noscript>/gi, ' ');
+
+    const toText = (markup: string) => markup
       .replace(/<[^>]+>/g, ' ')
       .replace(/&nbsp;/gi, ' ')
       .replace(/&amp;/gi, '&')
@@ -235,7 +240,18 @@ export class ScholarshipFetcherService {
       .replace(/\s+/g, ' ')
       .trim();
 
-    // Cap clean text snippet at 8,000 characters
+    let cleanText = toText(visibleHtml);
+    // Mask navigation and titles before flattening so a menu link cannot
+    // lend credibility to unrelated content. Keep the same snippet boundary.
+    let excludedDepth = 0;
+    const evidenceText = /<(?:nav|title)\b/i.test(visibleHtml)
+      ? toText(visibleHtml.replace(/<[^<>]*>|[^<]+/g, token => {
+          if (/^<(?:nav|title)\b/i.test(token)) excludedDepth++;
+          else if (/^<\/(?:nav|title)\b/i.test(token)) excludedDepth = Math.max(0, excludedDepth - 1);
+          else if (!token.startsWith('<') && excludedDepth) return token.replace(/\S/g, '|');
+          return token;
+        })).slice(0, 8000)
+      : undefined;
     if (cleanText.length > 8000) {
       cleanText = cleanText.substring(0, 8000) + '...';
     }
@@ -244,6 +260,7 @@ export class ScholarshipFetcherService {
       title,
       metaDescription,
       cleanText,
+      evidenceText,
     };
   }
 }

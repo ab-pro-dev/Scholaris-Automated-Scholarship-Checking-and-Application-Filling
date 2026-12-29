@@ -5,7 +5,9 @@ import Link from 'next/link';
 import { ArrowRight, ArrowUpRight, FolderOpen, UserRound } from 'lucide-react';
 import { DashboardAccount } from '@/components/dashboard-account';
 import { fetchApplications, type DashboardApplicationItem } from '@/lib/auth-client';
-import { applicationAction, nextApplication, statusLabel } from '@/lib/dashboard-actions';
+import { applicationAction, compareDeadlines, needsAttention, nextApplication, statusLabel } from '@/lib/dashboard-actions';
+import { deadlineInfo } from '@/lib/deadlines';
+import { DeadlineText, useDeadlineClock } from '@/components/deadline';
 
 function OrbitStar() {
   return (
@@ -21,8 +23,8 @@ function OrbitStar() {
 
 const reviewPath = (item: DashboardApplicationItem) => `/applications/${item.id}/review`;
 
-function NextStep({ items }: { items: DashboardApplicationItem[] }) {
-  const item = nextApplication(items);
+function NextStep({ items, now }: { items: DashboardApplicationItem[]; now: number }) {
+  const item = nextApplication(items, now);
   const action = item && applicationAction(item);
   const empty = !items.length;
   const submitted = items.every(entry => entry.status === 'SUBMITTED');
@@ -107,7 +109,12 @@ export default function DashboardPage() {
   }, [attempt]);
 
   const name = account?.profile?.firstName?.trim();
-  const attention = items?.filter(item => applicationAction(item)).length;
+  const now = useDeadlineClock(items?.map(item => item.scholarship?.deadline) ?? []);
+  const active = items?.filter(item => needsAttention(item, now)) ?? [];
+  const attention = active.length;
+  const next = active.sort((a, b) => compareDeadlines(a, b, now))[0];
+  const due = deadlineInfo(next?.scholarship?.deadline, now);
+  const passed = (items?.filter(item => applicationAction(item)).length ?? 0) - attention;
   const nationality = account?.profile?.nationality;
   return (
     <div className="[overflow-wrap:anywhere]">
@@ -133,7 +140,17 @@ export default function DashboardPage() {
             </div>
           ) : items ? (
             <>
-              <NextStep items={items} />
+              <div role="status" className="space-y-2">
+                {due && due.days <= 7 && <Link href={reviewPath(next)} prefetch={false}
+                  className="block pb-3 font-semibold text-[var(--accent-ink)] hover:underline">
+                  {next.scholarship?.title} · <DeadlineText info={due} />
+                </Link>}
+                {passed > 0 && <Link href="/applications" prefetch={false}
+                  className="block pb-3 font-semibold text-amber-900 dark:text-amber-200 hover:underline">
+                  {passed === 1 ? 'One deadline has passed' : `${passed} deadlines have passed`} · Check applications
+                </Link>}
+              </div>
+              <NextStep items={items} now={now} />
               {!!items.length && <RecentApplications items={items} />}
             </>
           ) : <p role="status">Loading applications…</p>}

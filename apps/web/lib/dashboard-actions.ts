@@ -1,4 +1,5 @@
 import type { DashboardApplicationItem } from './auth-client';
+import { deadlineWindow } from './deadlines';
 
 type StatusInput = Pick<DashboardApplicationItem, 'status' | 'scholarship'>;
 
@@ -29,9 +30,13 @@ export function statusLabel(item: StatusInput) {
 }
 
 // The API returns the most recently updated application first within each priority.
-export function nextApplication(items: DashboardApplicationItem[]) {
+export function needsAttention(item: StatusInput, now: number) {
+  return !!applicationAction(item) && (deadlineWindow(item.scholarship?.deadline)?.expires ?? Infinity) > now;
+}
+
+export function nextApplication(items: DashboardApplicationItem[], now = Date.now()) {
   for (const status of Object.keys(actions)) {
-    const found = items.find(item => item.status === status && applicationAction(item));
+    const found = items.find(item => item.status === status && needsAttention(item, now));
     if (found) return found;
   }
   return null;
@@ -49,26 +54,19 @@ export function matchesStatus(item: DashboardApplicationItem, filter: string) {
   return item.status === filter;
 }
 
-// Scholarship deadlines are calendar dates. Use UTC consistently with the catalog.
-export function deadlineDay(value?: string | null) {
-  if (!value) return null;
-  const timestamp = Date.parse(value);
-  return Number.isFinite(timestamp) ? Math.floor(timestamp / 86400000) : null;
-}
-
 function activeDeadline(item: DashboardApplicationItem) {
   if (item.status === 'SUBMITTED' || item.scholarship?.verificationStatus === 'SUSPICIOUS') return null;
-  return deadlineDay(item.scholarship?.deadline);
+  return deadlineWindow(item.scholarship?.deadline)?.expires ?? null;
 }
 
-export function compareDeadlines(a: DashboardApplicationItem, b: DashboardApplicationItem, today: number) {
+export function compareDeadlines(a: DashboardApplicationItem, b: DashboardApplicationItem, now: number) {
   const first = activeDeadline(a);
   const second = activeDeadline(b);
   if (first === null) return second === null ? 0 : 1;
   if (second === null) return -1;
   // Upcoming first, then recently passed deadlines. Ties retain the API's update order.
-  if (first < today && second < today) return second - first;
-  if (first < today) return 1;
-  if (second < today) return -1;
+  if (first <= now && second <= now) return second - first;
+  if (first <= now) return 1;
+  if (second <= now) return -1;
   return first - second;
 }

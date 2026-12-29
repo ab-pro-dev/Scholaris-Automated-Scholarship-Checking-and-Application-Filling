@@ -16,7 +16,21 @@ Tasks must be executed sequentially following their defined dependencies.
 - **Completed locally** — Task 6: Verified routed pricing and shared per-process quota controls, including concurrent requests and public fallback. See [operational limits](DEPLOYMENT.md#2-required-production-environment-variables).
 - **Verified locally** — Task 7: [AI privacy findings](PROGRESS.md#phase-1--ai-privacy-verification-2026-12-29). Intercepted provider requests and exercised error logging with synthetic records.
 - **Completed locally** — Task 8: Reduced matching and essay payloads, masked all prompt channels, removed URL secrets and sanitized validation errors. Original synthetic markers were absent on repeat checks. Free-text masking is not a guarantee of anonymity.
-- **Next proposed** — Phase 2: Evaluate scholarship checking against a representative set of known outcomes and source evidence before extending extraction.
+## Scholaris Intelligence Upgrade · Phase 2
+
+- **Completed locally** — Task 1: [Scholarship-checker baseline](PROGRESS.md#phase-2--scholarship-checker-baseline-2026-12-29). Both paths initially matched 11 of 16 synthetic labels.
+- **Completed locally** — Task 2: [Payment and password checks](PROGRESS.md#phase-2--payment-and-password-checks-2026-12-29). Both paths matched 15 of 16 labels after correcting two missed demands and two false alarms.
+- **Completed locally** — Task 3: [Scholarship evidence context](PROGRESS.md#phase-2--scholarship-evidence-context-2026-12-29). Both paths matched all 16 synthetic labels, including the unrelated tuition schedule.
+- **Completed locally** — Task 4: [Live checker evaluation](PROGRESS.md#phase-2--live-checker-evaluation-2026-12-29). Four official pages reviewed. Public AI changed neither reviewed verdict. Both signed-in AI responses failed validation.
+- **Completed locally** — Task 5: [Signed-in output contract](PROGRESS.md#phase-2--signed-in-output-contract-2026-12-29). Both previously failing listings returned valid signed-in responses across live retries. Malformed replies still fail validation.
+- **Completed locally** — Task 6: [Conditional eligibility](PROGRESS.md#phase-2--conditional-eligibility-2026-12-29). Live Gates Cambridge verification returned VERIFIED with rules alone and on both AI paths.
+- **Completed locally** — Task 7: [Verification evidence selection](PROGRESS.md#phase-2--verification-evidence-selection-2026-12-29). Both Rhodes prompts included fees and stipend within 3,500 characters. The Gates Cambridge public summary included an unsupported funding claim.
+- **Completed locally** — Task 8: [Award-specific funding checks](PROGRESS.md#phase-2--award-specific-funding-checks-2026-12-29). Guarded public summaries, saved verification text and funding updates. Checked Gates Cambridge and Rhodes live.
+- **Completed locally** — Task 9: [Deadline validation](PROGRESS.md#phase-2--deadline-validation-2026-12-29). Signed-in verification now requires matching award, application cycle and date evidence before updating a deadline.
+- **Completed locally** — Task 10: [Live deadline evaluation](PROGRESS.md#phase-2--live-deadline-evaluation-2026-12-29). Both current dates were extracted but neither was saved. All four controls correctly avoided a write.
+- **Completed locally** — Task 11: [Deadline sections and closing times](PROGRESS.md#phase-2--deadline-sections-and-closing-times-2026-12-29). All six live cases matched across retries, including the exact Think Big cutoff.
+- **Completed locally** — Task 12: [In-app deadline reminders](PROGRESS.md#phase-2--in-app-deadline-reminders-2026-12-29). Dashboard and tracker reminders now follow the browser calendar and exact cutoff instants.
+- **Next proposed** — Task 13: Design an explicit distinction between date-only deadlines and precise timestamps, including midnight UTC. Review the data migration plan before any schema change.
 
 ## Orbit frontend redesign
 

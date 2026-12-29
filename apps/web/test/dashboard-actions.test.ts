@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { applicationAction, applicationStatuses, deadlineDay, compareDeadlines, matchesStatus, nextApplication, statusLabel } from '../lib/dashboard-actions';
+import { applicationAction, applicationStatuses, compareDeadlines, matchesStatus, nextApplication, statusLabel } from '../lib/dashboard-actions';
+import { deadlineInfo, deadlineWindow } from '../lib/deadlines';
 
 const item = (status: string, id = 'fixture') => ({ status, id, updatedAt: '2026-12-28T00:00:00Z' });
 
@@ -50,14 +51,46 @@ test('tracker filters cover all application statuses and flag suspicious listing
 test('deadline order puts upcoming dates ahead of past, invalid, submitted and blocked entries', () => {
   const dated = (deadline: string, status = 'DRAFT', verificationStatus = 'VERIFIED') =>
     ({ ...item(status), scholarship: { id: 'x', title: 'Test', deadline, verificationStatus } });
-  const today = deadlineDay('2027-01-01')!;
-  assert.equal(deadlineDay('2026-12-31T21:00:00-03:00'), today);
-  assert.equal(deadlineDay('invalid'), null);
-  assert.equal(deadlineDay(null), null);
+  const today = new Date(2027, 0, 1, 12).getTime();
+  assert.equal(deadlineWindow('invalid'), null);
+  assert.equal(deadlineWindow(null), null);
   const upcoming = dated('2027-01-02');
   const passed = dated('2026-12-31');
   assert.ok(compareDeadlines(upcoming, passed, today) < 0);
   for (const other of [dated('invalid'), dated('2027-01-01', 'SUBMITTED'), dated('2027-01-01', 'DRAFT', 'SUSPICIOUS')]) {
     assert.ok(compareDeadlines(passed, other, today) < 0);
   }
+});
+
+for (const zone of ['America/Los_Angeles', 'Africa/Addis_Ababa', 'Asia/Tokyo', 'Pacific/Kiritimati']) {
+  test('date-only reminders follow local calendar days in ' + zone, t => {
+    const before = process.env.TZ;
+    t.after(() => { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; });
+    process.env.TZ = zone;
+    const date = '2027-03-14T00:00:00.000Z';
+    const at = (day: number, hour = 0) => deadlineInfo(date, new Date(2027, 2, day, hour).getTime())!;
+    assert.equal(at(6).label, 'Due');
+    assert.equal(at(7).label, 'Due in 7 days');
+    assert.equal(at(13, 23).label, 'Due tomorrow');
+    assert.equal(at(14, 23).label, 'Due today');
+    assert.equal(at(14).dateTime, '2027-03-14');
+    assert.equal(at(15).passed, true);
+    const timed = '2027-03-14T22:30:00Z';
+    const instant = Date.parse(timed);
+    assert.equal(deadlineInfo(timed, instant - 1)?.label, 'Due today');
+    assert.equal(deadlineInfo(timed, instant)?.label, 'Deadline passed');
+    assert.equal(deadlineInfo(timed, instant)?.dateTime, new Date(instant).toISOString());
+  });
+}
+
+test('passed deadlines move below upcoming dates and leave the next-step queue at the exact cutoff', () => {
+  const dated = (deadline: string) => ({ ...item('DRAFT'), scholarship: { id: 'x', title: 'Test', deadline } });
+  const early = dated('2027-03-19T13:00:00Z');
+  const late = dated('2027-03-19T17:00:00Z');
+  const cutoff = Date.parse(early.scholarship.deadline);
+  assert.ok(compareDeadlines(early, late, cutoff - 1) < 0);
+  assert.ok(compareDeadlines(early, late, cutoff) > 0);
+  assert.equal(nextApplication([early, late], cutoff), late);
+  assert.equal(nextApplication([early], cutoff), null);
+  assert.equal(nextApplication([early, item('DRAFT', 'unknown')], cutoff)?.id, 'unknown');
 });

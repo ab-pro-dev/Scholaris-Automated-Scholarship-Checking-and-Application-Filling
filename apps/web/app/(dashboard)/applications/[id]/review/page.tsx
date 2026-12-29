@@ -1,4 +1,5 @@
 'use client';
+import { Deadline } from '@/components/deadline';
 
 import React, { useCallback, useEffect, useState } from 'react';
 import { isSubmissionApprovalFresh, SUBMISSION_APPROVAL_MS } from '@scholaris/shared';
@@ -481,7 +482,6 @@ function Review({ applicationId }: { applicationId: string }) {
   const scholarship = review.scholarship;
   const total = review.summary.totalFieldsCount ?? fields.length;
   const filled = review.summary.filledFieldsCount ?? fields.filter(f => f.mappedValue).length;
-  const deadline = scholarship?.deadline && new Date(scholarship.deadline);
   const summary = statusLabel(review);
 
   function edit(set: Setter, key: string, value: string) {
@@ -498,8 +498,10 @@ function Review({ applicationId }: { applicationId: string }) {
       <header className="review-header">
         <div className="min-w-0">
           <h1 className="text-3xl sm:text-5xl font-bold tracking-[-.035em]">{scholarship?.title || 'Application review'}</h1>
-          <p className="mt-3 text-[var(--ink-2)]">{[scholarship?.providerName, deadline && Number.isFinite(deadline.getTime()) &&
-            'Due ' + deadline.toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })].filter(Boolean).join(' · ')}</p>
+          <p className="mt-3 flex flex-wrap gap-x-3 text-[var(--ink-2)]">
+            {scholarship?.providerName}
+            {scholarship?.deadline && <Deadline value={scholarship.deadline} />}
+          </p>
         </div>
         <button className="review-button" disabled={busy} onClick={() => loadReview()}>Refresh status</button>
       </header>

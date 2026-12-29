@@ -1,4 +1,5 @@
 import { useRouter } from 'next/navigation';
+import { Deadline } from '@/components/deadline';
 import { useState } from 'react';
 import { AlertTriangle, ArrowRight, ChevronDown, ExternalLink, Lock, ShieldCheck, ShieldQuestion } from 'lucide-react';
 import type { EligibilityResultDTO, VerificationStatus } from '@scholaris/types';
@@ -42,7 +43,7 @@ function Source({ item }: { item: Listing }) {
             <a href={website.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline">
               {website.hostname} <ExternalLink size={14} aria-label="Opens in a new tab" />
             </a>)}
-        {item.deadline && <span>Deadline {new Date(item.deadline).toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}</span>}
+        {item.deadline && <Deadline value={item.deadline} />}
       </div>
       {pending ? <p>Verify this source to check for warning signs before sharing your details.</p> :
         <p className="leading-relaxed text-[var(--ink-2)]">{item.verificationSummary}</p>}

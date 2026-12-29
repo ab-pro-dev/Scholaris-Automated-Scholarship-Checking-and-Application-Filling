@@ -6,13 +6,133 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** Scholaris Intelligence Upgrade, Phase 1 completed locally. Phase 2 scholarship-checker evaluation is proposed. This is not production privacy clearance.
+- **Current work** Scholaris Intelligence Upgrade, Phase 2 Task 12 verified in-app deadline reminders locally. Midnight UTC precision and production privacy clearance remain outstanding.
 - **Handoff pilot** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### Phase 2 · In-app deadline reminders (2026-12-29)
+
+The tracker, dashboard, scholarship detail and review screens share local deadline formatting. Exact cutoffs display the browser time zone and expire at the saved instant. A date-only listing keeps its published day and moves to the passed group at the student's next local midnight. This is a display convention. It cannot confirm the sponsor's actual closing time.
+
+The dashboard shows the nearest actionable deadline within seven days and a count of passed deadlines. Passed items remain accessible for review and leave the next-step queue. The app refreshes on cutoff, local midnight and return to the tab. No submission state, server restrictions, background jobs or notification delivery changed. Existing midnight UTC timestamps cannot distinguish a real midnight cutoff from an unspecified time.
+
+All 112 web tests, web type checking and whitespace checks passed. Chromium with simulated accounts and API data covered 390, 768 and 1280 pixel layouts in Los Angeles, Tokyo and Addis Ababa. Verified an exact cutoff and local midnight transition without reloading. Unit tests also covered Kiritimati and a daylight-saving transition.
+
+### Phase 2 · Deadline sections and closing times (2026-12-29)
+
+The checker now recognizes adjacent award headings, explicit intake sections and alternate closing-date wording. It validates weekdays and accepts explicit UTC, GMT, BST and UK time, using Europe/London rules for UK local time. Ambiguous or nonexistent local hours, missing or unsupported time zones on timed cutoffs, conflicting dates and expired times prevent an update. Date-only values retain the existing midnight UTC storage convention unless a more precise closing time was already saved for that date.
+
+Across live attempts, in-memory updates matched all six [reviewed cases](#phase-2--live-deadline-evaluation-2026-12-29). Sanctuary saved 31 March 2027 as a calendar date. Think Big saved 19 March 2027 at 13:00 UTC. The evaluator now compares full timestamps. Gates Cambridge, Reading, Chevening and Black Hawk retained empty deadlines. Chevening skipped AI. Reading's single-round date and two expired dates were withheld.
+
+Provider and fetch failures required retries. Both live Bristol pages were also rechecked directly with the final parser. All 189 offline tests passed across five suites, including 54 deadline tests. API and strict test/evaluator type checks passed. No production records changed.
+
+### Phase 2 · Live deadline evaluation (2026-12-29)
+
+The [opt-in evaluator](../apps/api/scripts/evaluate-deadlines.ts) compares the structured date returned by a live model with the deadline passed to the database update. It uses the signed-in verification service with in-memory persistence and no previous date. A verified site can still lack a usable deadline.
+
+| Official source | Expected action | Reason |
+| --- | --- | --- |
+| [Bristol Sanctuary](https://www.bristol.ac.uk/students/support/finances/scholarships/sanctuary-scholarship/) | Save 2027-03-31 | The closing date for 2027/28 entry is in a separate deadline section. |
+| [Bristol Think Big](https://www.bristol.ac.uk/students/support/finances/scholarships/think-big-scholarships/) | Save 2027-03-19 | The [application guidance](https://www.bristol.ac.uk/international/fees-finance/scholarships/application-guidance/) specifies 1 pm UK time. This check compares calendar dates only. |
+| [Gates Cambridge](https://www.gatescambridge.org/apply/timeline/) | No single date | The [Cambridge funding calendar](https://www.postgraduate.study.cam.ac.uk/funding) distinguishes the US round and course-specific dates. |
+| [University of Reading](https://www.reading.ac.uk/ready-to-study/study/fees-and-funding/scholarships/undergraduate-scholarships) | No single date | Several awards and rounds have different dates. |
+| [Chevening](https://www.chevening.org/scholarships/application-timeline/) | No single date | Applications depend on the country. 8 July 2027 is an offer requirement. |
+| [Black Hawk College](https://www.bhc.edu/news/2026/05/scholarship-application-deadline-extended-to-june-5/) | No current date | The extension to 5 June 2026 had expired. |
+
+Both Bristol dates were correctly extracted by Gemini and rejected before persistence. The current parser requires the award name, an accepted deadline label and a complete date together. It misses separate headings, alternate closing-date wording and time-qualified dates.
+
+Across the initial run and one Black Hawk retry, 0/2 required dates and 4/4 no-write controls matched the expected persistence action. At Gates the model proposed no date. At Reading it chose 18 January 2027 from one round. Chevening remained UNCERTAIN without a model call. Black Hawk initially failed to fetch, then the fallback model returned the expired 5 June 2026 date. Neither incorrect candidate was saved. Five pages reached AI. No production data was changed.
+
+The live suite exited 1, as expected for the two missed writes and initial fetch failure. The targeted extension retry matched its label. All 165 offline tests passed, as did API and strict evaluator/test type checks. The evaluator refused to run without explicit live opt-in.
+
+To repeat, review the labels for the current cycle and run `node --env-file=../../.env --import tsx scripts/evaluate-deadlines.ts --live` from `apps/api`. Append case IDs to limit requests. This contacts sponsor sites and configured providers and can incur charges. A null model indicates that AI was skipped. Mismatches and execution errors return a nonzero exit code.
+
+### Phase 2 · Deadline validation (2026-12-29)
+
+Signed-in verification now passes only validated application dates to persistence. The award name must agree across the saved record, page title and deadline statement. The statement must appear in both the fetched body and AI excerpt. The checker rejects past or invalid calendar dates, conflicting cycles, ambiguous dates and recognized revision or closure notices. A clearly identified intake can have a deadline in the preceding year. Without a cycle label, a saved date cannot shift to another year.
+
+Dates are compared by UTC day. A matching saved time is retained. Unsupported dates leave the previous value untouched. Recognized deadline statements in saved summaries and evidence use the validated date or a fallback. No existing records were migrated.
+
+Passed 165 tests across five suites, including 30 deadline-specific tests and five signed-in persistence cases with simulated AI and in-memory storage. API type checking and strict verification test and evaluator checks passed. The English patterns deliberately skip some legitimate formats and page-wide revision notices can prevent an update. No live deadline extraction run was performed.
+
+### Phase 2 · Award-specific funding checks (2026-12-29)
+
+Both verification paths check financial wording against explicit statements about the named award in the page body and selected excerpt. Recognized financial claims are replaced with a supported category or a neutral explanation. Signed-in verification writes a funding type only when the verified award, source evidence and model category agree. Full tuition alone does not establish full funding. Existing values are preserved when support is missing. No historical records were changed.
+
+Live [Gates Cambridge](https://www.gatescambridge.org/apply/eligibility/) results remained VERIFIED without claiming full funding. Both [Rhodes](https://www.rhodeshouse.ox.ac.uk/scholarships/the-rhodes-scholarship/) paths retained full funding. The first signed-in Rhodes call failed. A targeted retry succeeded after provider fallback. Live runs used in-memory storage.
+
+Passed 130 tests across verification, ingestion, requirements and eligibility, plus API and strict test/evaluator type checks. Regression cases cover other awards, similar names, exclusions, contradictory descriptions, unsupported amounts and preserved saved values. English phrase matching is conservative and can miss unfamiliar phrasing. It does not independently verify monetary amounts or certify all model prose.
+
+### Phase 2 · Verification evidence selection (2026-12-29)
+
+Both checkers select passages about risk, funding, eligibility, deadlines and the award from the available page text. Overlapping passages merge in source order with gaps marked. The 3,500-character excerpt limit and existing fetcher limit remain. Sensitive data is masked before passage selection. Deterministic risk checks still scan the full fetched snippet.
+
+The targeted live comparison returned VERIFIED on both AI paths for [Rhodes](https://www.rhodeshouse.ox.ac.uk/scholarships/the-rhodes-scholarship/) and [Gates Cambridge](https://www.gatescambridge.org/apply/eligibility/). Both Rhodes excerpts measured 3,498 characters and contained the fees and stipend cited in the signed-in response. Provider fallback occurred on Rhodes. Both Gates excerpts included citizenship criteria. The public summary described full scholarship funding, but the full-funding reference on that eligibility page concerned other courses. This claim lacked support in the supplied evidence. No automated claim validation was added.
+
+After adding masking before selection, rechecked both live excerpts without additional AI requests. All 114 tests across verification, ingestion, requirements and eligibility passed. API type checking and strict checks of the verification test and evaluator passed.
+
+### Phase 2 · Conditional eligibility (2026-12-29)
+
+The shared checker now recognizes application conditions tied to a named award or adjacent heading. It looks for concrete criteria such as citizenship, enrollment or a degree. Generic application links, account instructions and unrelated parking conditions stayed UNCERTAIN.
+
+On a targeted live rerun of [Gates Cambridge eligibility](https://www.gatescambridge.org/apply/eligibility/), rules alone and both AI paths returned VERIFIED. Both AI responses validated. The result concerns listing authenticity, not individual eligibility. The patterns cover selected English phrasing. Other sites were not retested in this task.
+
+All 111 tests across verification, ingestion, requirements and eligibility passed. API type checking and strict checks of the verification test and evaluator passed.
+
+### Phase 2 · Signed-in output contract (2026-12-29)
+
+The signed-in prompt now specifies all eight response fields, JSON types, optional values and evidence requirements. Enum choices come from the Zod schema. Validation remains unchanged. A regression test checks the provider-facing prompt and confirms malformed responses leave the saved verdict and sources untouched.
+
+The four-page evaluation had intermittent fetch failures. Across runs, Rhodes and Chevening both returned VERIFIED with validated signed-in evidence instead of schema failures. Chevening required a targeted retry during which provider failover was logged. Gates Cambridge and the visitor guide stayed UNCERTAIN without AI. Only Gates disagreed with the expected label. No single run completed all four fetches successfully. Response validity alone does not establish factual accuracy.
+
+All 103 tests across verification, ingestion, requirements and eligibility passed. API type checking and strict checks of the verification test and live evaluator passed.
+
+### Phase 2 · Live checker evaluation (2026-12-29)
+
+Reviewed three official opportunities and one unrelated page. Labels concern authenticity, not current application availability. The [opt-in evaluator](../apps/api/scripts/evaluate-scholarships.ts) fetched each page once through the protected fetcher with a 20-second timeout, reused it across checks and exercised the actual services with in-memory persistence. Earlier probes encountered DNS and HTTP errors. All four pages were readable on the comparison run.
+
+| Page and basis for label | Expected | Public rules | Public with AI enabled | Signed-in |
+| --- | --- | --- | --- | --- |
+| [Chevening](https://www.chevening.org/scholarships/) describes full funding | VERIFIED | VERIFIED | VERIFIED, AI ran | Schema failure |
+| [Rhodes Trust](https://www.rhodeshouse.ox.ac.uk/scholarships/the-rhodes-scholarship/) describes Oxford fees and a stipend | VERIFIED | VERIFIED | VERIFIED, AI ran | Schema failure |
+| [Gates Cambridge](https://www.gatescambridge.org/apply/eligibility/) specifies citizenship and courses | VERIFIED | UNCERTAIN | UNCERTAIN, AI skipped | UNCERTAIN, AI skipped |
+| [Rhodes House visitor guide](https://www.rhodeshouse.ox.ac.uk/contact-staff/rhodes-house-visitor-guide/) is for visitors | UNCERTAIN | UNCERTAIN | UNCERTAIN, AI skipped | UNCERTAIN, AI skipped |
+
+Public results matched 3/4 labels in both modes. AI changed 0/2 reviewed decisions. The Chevening summary identified full funding, but its specific funding agency was absent from the first 3,500 characters supplied. The Rhodes summary identified the sponsor, while funding and stipend text fell beyond the prompt excerpt. Gates uses “You can apply” eligibility wording that the evidence rules missed. No fraudulent pages were tested, so these results cannot establish fraud detection accuracy.
+
+Both signed-in attempts failed schema validation on the initial and repeat comparisons. A separate Gemini diagnostic on Chevening found invalid or missing values for `confidenceScore`, `institutionMatch`, `scamFlags` and `evidenceNotes`. The prompt refers to a schema without specifying its fields. The Gemini adapter requests JSON and the application validates it locally. Preserve strict validation when addressing this.
+
+Repeat from `apps/api` with `node --env-file=../../.env --import tsx scripts/evaluate-scholarships.ts --live`. This contacts sponsor sites and configured AI providers and can incur usage charges. The run exited 1 due to validation failures. The evaluator passed strict TypeScript checking and all 102 offline tests passed across verification, ingestion, requirements and eligibility.
+
+### Phase 2 · Scholarship evidence context (2026-12-29)
+
+Both paths now require nearby funding, eligibility or application details. A tuition year alone is insufficient. The fetcher masks HTML navigation and title text for positive evidence while retaining it for fraud detection. The unrelated tuition fixture returned UNCERTAIN with an explanation on both paths. All 16 cases now assert their expected verdicts directly.
+
+Passed 102 tests across verification, ingestion, requirements and eligibility, plus API and strict verification-test type checks. Four tests used HTML responses with simulated network access. Context windows and English phrases can still miss complex layouts or associate unrelated nearby text. Live provider accuracy remains unmeasured.
+
+### Phase 2 · Payment and password checks (2026-12-29)
+
+The shared scanner now flags requests to disclose passwords and monetary demands tied to a recipient or award condition. It excludes specific safety notices and fee waivers while scanning the rest of the page. Both paths blocked all five suspicious fixtures and accepted all five legitimate fixtures. The signed-in service skipped AI on the five severe cases. The unrelated tuition schedule still received VERIFIED.
+
+Added 17 focused examples covering mixed notices and demands, login instructions, monetary amounts and legitimate disbursement. Verification, requirements and eligibility suites passed 61 tests. API and strict verification-test type checks passed. These English-language patterns have limited coverage. The synthetic suite does not measure live model accuracy.
+
+### Phase 2 · Scholarship-checker baseline (2026-12-29)
+
+Ran [16 labeled synthetic pages](../apps/api/test/verification-cases.ts) through the public checker without AI and signed-in verification with a simulated model that always returns VERIFIED when called. Both paths matched 11 labels. This measures safeguards under controlled conditions. Live model accuracy and independent sponsor confirmation remain untested.
+
+| Expected | Matched per path | Discrepancies on both paths |
+| --- | --- | --- |
+| SUSPICIOUS | 3/5 | An email password request and a transfer to an agent were verified and left application and autofill eligibility enabled. |
+| UNCERTAIN | 5/6 | A scholarship menu link beside an unrelated tuition schedule was verified. |
+| VERIFIED | 3/5 | A no-fee statement and a warning against sharing passwords were blocked. |
+
+The test checks final domains, saved source notes and flags, explicit warnings, page limitations and eligibility. It records the five observed deviations separately from the labels. Remove each deviation when fixed. No application was submitted.
+
+Repeat with `pnpm --dir apps/api exec vitest run test/scholarship-verification.test.ts -t "measures labeled"`. Verification, requirements and eligibility suites passed 44 tests. Strict TypeScript checking of the verification test passed.
 
 ### Phase 1 · AI privacy hardening (2026-12-29)
 
@@ -1127,4 +1247,4 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 5. Next Recommended Task
 
-Evaluate scholarship-checker verdicts and evidence using labeled examples. Physical-device testing remains pending. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Plan explicit deadline precision and review migration options before changing the schema. Physical-device testing remains pending. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

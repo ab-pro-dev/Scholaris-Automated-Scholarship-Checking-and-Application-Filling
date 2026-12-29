@@ -9,28 +9,29 @@ import {
 import type { DashboardApplicationItem as Application } from '@/lib/auth-client';
 import { listApplications } from '@/lib/applications-client';
 import {
-  applicationAction, applicationStatuses, deadlineDay, compareDeadlines, matchesStatus, statusLabel,
+  applicationAction, applicationStatuses, compareDeadlines, matchesStatus, statusLabel,
 } from '@/lib/dashboard-actions';
+import { DeadlineText, useDeadlineClock } from '@/components/deadline';
+import { deadlineInfo, deadlineWindow } from '@/lib/deadlines';
 import './tracker.css';
 
 const groups = [
   ['ALL', 'All'], ['ACTIVE', 'In progress'], ['AWAITING_APPROVAL', 'Awaiting approval'], ['SUBMITTED', 'Submitted'],
 ] as const;
 
-function DateInfo({ item, today }: { item: Application; today: number }) {
-  const submitted = item.status === 'SUBMITTED';
-  const day = deadlineDay(submitted ? item.updatedAt : item.scholarship?.deadline);
-  if (day === null) return submitted ? null : <span>No deadline listed</span>;
-  const date = new Date(day * 86400000);
-  const days = day - today;
-  const label = submitted ? 'Updated' : days < 0 ? 'Deadline passed' : days === 0 ? 'Due today'
-    : days === 1 ? 'Due tomorrow' : days <= 7 ? `Due in ${days} days` : 'Due';
+function DateInfo({ item, now }: { item: Application; now: number }) {
+  if (item.status === 'SUBMITTED') {
+    const date = new Date(item.updatedAt);
+    return Number.isFinite(date.getTime()) ? <time dateTime={item.updatedAt}>
+      Updated {date.toLocaleDateString(undefined, { dateStyle: 'medium' })}
+    </time> : null;
+  }
+  const info = deadlineInfo(item.scholarship?.deadline, now);
+  if (!info) return <span>No deadline listed</span>;
   return (
-    <span className={`inline-flex items-center gap-1.5 ${!submitted && days <= 7 ? 'text-[var(--accent-ink)]' : ''}`}>
-      <CalendarDays size={15} aria-hidden="true" />
-      <time dateTime={date.toISOString().slice(0, 10)}>
-        {label}{!submitted && days <= 7 ? ' · ' : ' '}{date.toLocaleDateString(undefined, { dateStyle: 'medium', timeZone: 'UTC' })}
-      </time>
+    <span className={`inline-flex items-center gap-1.5 ${info.days <= 7 ? 'text-[var(--accent-ink)]' : ''}`}>
+      <CalendarDays size={15} aria-hidden="true" className="shrink-0" />
+      <DeadlineText info={info} />
     </span>
   );
 }
@@ -42,7 +43,7 @@ const guidance: Partial<Record<string, string>> = {
   PREPARING: 'Refresh later to check your draft.',
 };
 
-function ApplicationRow({ item, today }: { item: Application; today: number }) {
+function ApplicationRow({ item, now }: { item: Application; now: number }) {
   const { scholarship, status, completionPercentage: percent, unresolvedMissingCount: missing } = item;
   const blocked = scholarship?.verificationStatus === 'SUSPICIOUS';
   const verified = scholarship?.verificationStatus === 'VERIFIED';
@@ -57,14 +58,15 @@ function ApplicationRow({ item, today }: { item: Application; today: number }) {
   const color = blocked || failed ? 'text-red-800 dark:text-red-300'
     : submitted ? 'text-emerald-800 dark:text-emerald-300' : action ? 'text-[var(--accent-ink)]' : 'text-[var(--ink-2)]';
   const showMatch = action && !failed && typeof percent === 'number' && percent > 0 && percent <= 100;
-  const button = action?.button ?? (submitted ? 'View details' : 'View status');
+  const passed = (deadlineWindow(scholarship?.deadline)?.expires ?? Infinity) <= now;
+  const button = submitted ? 'View details' : passed ? 'View status' : action?.button ?? 'View status';
   return (
     <li className="tracker-row">
       <div className="min-w-0">
         <h2 className="text-xl font-bold tracking-tight">{title}</h2>
         {provider && <p className="mt-1 text-[var(--ink-2)]">{provider}</p>}
         {!blocked && <div className="tracker-meta">
-          <DateInfo item={item} today={today} />
+          <DateInfo item={item} now={now} />
           <span className="inline-flex items-center gap-1.5">
             {verified ? <ShieldCheck size={16} aria-hidden="true" /> : <ShieldQuestion size={16} aria-hidden="true" />}
             {verified ? 'Source verified' : scholarship?.verificationStatus === 'UNCERTAIN' ? 'Source needs review' : 'Source not checked'}
@@ -122,7 +124,7 @@ export default function ApplicationsTrackerPage() {
     return () => { active = false; };
   }, [attempt]);
 
-  const today = Math.floor(Date.now() / 86400000);
+  const now = useDeadlineClock(items.map(item => item.scholarship?.deadline));
   const term = search.trim().toLowerCase();
   const visible = items.filter(item => {
     if (!matchesStatus(item, filter)) return false;
@@ -130,7 +132,7 @@ export default function ApplicationsTrackerPage() {
     return !term || [scholarship?.title, scholarship?.providerName, scholarship?.provider]
       .some(value => value?.toLowerCase().includes(term));
   });
-  if (order === 'deadline') visible.sort((a, b) => compareDeadlines(a, b, today));
+  if (order === 'deadline') visible.sort((a, b) => compareDeadlines(a, b, now));
 
   return (
     <div className="tracker">
@@ -181,7 +183,7 @@ export default function ApplicationsTrackerPage() {
           </button>
         </div>
         <p role="status" className="sr-only">{visible.length} applications shown</p>
-        {visible.length ? <ul>{visible.map(item => <ApplicationRow key={item.id} item={item} today={today} />)}</ul>
+        {visible.length ? <ul>{visible.map(item => <ApplicationRow key={item.id} item={item} now={now} />)}</ul>
           : <div className="mt-8">
             <h2 className="text-xl font-bold">No matching applications</h2>
             <button className="orbit-link" onClick={() => { setSearch(''); setFilter('ALL'); }}>Clear filters</button>
