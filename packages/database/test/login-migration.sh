@@ -35,7 +35,7 @@ snapshot() {
   sql <<'SQL'
 SELECT to_jsonb(u) - 'disabledAt' - 'sessionEpoch' FROM users u ORDER BY id;
 SELECT to_jsonb(p) FROM user_profiles p ORDER BY id;
-SELECT to_jsonb(s) FROM scholarships s ORDER BY id;
+SELECT to_jsonb(s) - 'deadlinePrecision' FROM scholarships s ORDER BY id;
 SELECT to_jsonb(a) FROM applications a ORDER BY id;
 SQL
 }
@@ -92,7 +92,7 @@ SQL
   pnpm db:deploy
   pnpm db:status
   pnpm db:diff
-  [[ $(sql -c 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL') == 4 ]]
+  [[ $(sql -c 'SELECT count(*) FROM _prisma_migrations WHERE finished_at IS NOT NULL') == $(find prisma/migrations -name migration.sql | wc -l) ]]
   if [[ "$db" == upgrade ]]; then
     snapshot > "$tmp/after"
     diff -u "$tmp/before" "$tmp/after"

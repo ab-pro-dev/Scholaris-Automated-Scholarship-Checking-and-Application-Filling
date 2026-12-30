@@ -30,7 +30,17 @@ Tasks must be executed sequentially following their defined dependencies.
 - **Completed locally** — Task 10: [Live deadline evaluation](PROGRESS.md#phase-2--live-deadline-evaluation-2026-12-29). Both current dates were extracted but neither was saved. All four controls correctly avoided a write.
 - **Completed locally** — Task 11: [Deadline sections and closing times](PROGRESS.md#phase-2--deadline-sections-and-closing-times-2026-12-29). All six live cases matched across retries, including the exact Think Big cutoff.
 - **Completed locally** — Task 12: [In-app deadline reminders](PROGRESS.md#phase-2--in-app-deadline-reminders-2026-12-29). Dashboard and tracker reminders now follow the browser calendar and exact cutoff instants.
-- **Next proposed** — Task 13: Design an explicit distinction between date-only deadlines and precise timestamps, including midnight UTC. Review the data migration plan before any schema change.
+- **Completed locally** — Task 13: [Proposed deadline precision migration](ARCHITECTURE.md#proposed-deadline-precision-migration). Reproduced the midnight ambiguity and reviewed storage, API, reminder and rollback requirements. No schema changes applied.
+- **Completed locally** — Task 14: [Deadline precision rehearsal](PROGRESS.md#phase-2--deadline-precision-rehearsal-2026-12-30). Prepared the migration and tested fresh install, upgrade, rollback and constraints on disposable PostgreSQL only.
+- **Completed locally** — Task 15: [Deadline precision readers](PROGRESS.md#phase-2--deadline-precision-readers-2026-12-30). Catalog, tracker, dashboard and review reads tested with exact, date-only and legacy records.
+- **Completed locally** — Task 16: [Deadline precision writes](PROGRESS.md#phase-2--deadline-precision-writes-2026-12-30). Verified paired writes, repeat checks and concurrent edits on disposable PostgreSQL.
+- **Completed locally** — Task 17: [Live deadline precision evaluation](PROGRESS.md#phase-2--live-deadline-precision-evaluation-2026-12-30). All six public-page decisions matched after one fetch retry. Five reached Gemini.
+- **Completed locally** — Task 18: [Read-only migration preflight](PROGRESS.md#phase-2--read-only-migration-preflight-2026-12-30). The configured database matches the original baseline but lacks migration history. Rollout remains blocked. Production is unverified.
+- **Completed locally** — Task 19: [Local backup and restored upgrade](PROGRESS.md#phase-2--local-backup-and-restored-upgrade-2026-12-30). Restored a private backup, verified the baseline and applied four migrations on the isolated copy. All original values were preserved.
+- **Completed locally** — Task 20: [Local database upgrade](PROGRESS.md#phase-2--local-database-upgrade-2026-12-30). Registered the original baseline and applied all four upgrades. Verified data preservation, schema, checksums, constraints and Prisma reads.
+- **Completed locally** — Task 21: [Local API and dashboard smoke test](PROGRESS.md#phase-2--local-api-and-dashboard-smoke-test-2026-12-30). Chromium verified cookie sessions, reminders, scholarship details, tracking and review against the upgraded database.
+- **Completed locally** — Task 22: [Deadline regression fixes](PROGRESS.md#phase-2--deadline-regression-fixes-2026-12-30). Preserved exact first-hour UK summer cutoffs and corrected the expired tracker assertion. All 781 workspace tests, five separately enabled integrations and 35 production browser checks passed. Web lint remains unconfigured.
+- **Next proposed** — Configure workspace lint and add CI enforcement.
 
 ## Orbit frontend redesign
 

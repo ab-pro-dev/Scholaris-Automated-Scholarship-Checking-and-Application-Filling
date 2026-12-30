@@ -1,8 +1,8 @@
 import { inspectScholarshipPage, selectVerificationEvidence } from './verification-evidence.js';
 import { guardFundingText, supportedFunding } from './verification-funding.js';
-import { guardDeadlineText, supportedDeadline } from './verification-deadline.js';
+import { guardDeadlineText, supportedDeadline, type VerifiedDeadline } from './verification-deadline.js';
 import { z } from 'zod';
-import { PrismaClient, VerificationStatus, FundingType } from '@scholaris/database';
+import { Prisma, PrismaClient, VerificationStatus, type Scholarship } from '@scholaris/database';
 import { AIAuditService } from '../ai/ai-audit.service.js';
 import { evaluateDomainCredibility } from './domain-verifier.js';
 import { ScholarshipFetcherService } from './scholarship-fetcher.service.js';
@@ -157,7 +157,7 @@ export class ScholarshipVerificationService {
         : suspicious
         ? 'Fraud warnings remain unresolved. Do not share documents or payments.'
         : limitation ?? 'Scholaris could not confirm this listing.';
-      return this.recordVerification(scholarshipId, scholarship.sources[0]?.id, target, {
+      return this.recordVerification(scholarship, scholarship.sources[0]?.id, target, {
         status: suspicious ? 'SUSPICIOUS' : 'UNCERTAIN',
         confidenceScore: suspicious ? 20 : 38,
         summary,
@@ -238,14 +238,15 @@ ${outputInstructions}`;
     const deadline = verification.status === 'VERIFIED' && verification.detectedDeadline
       ? supportedDeadline({
           candidate: verification.detectedDeadline, pageTitle: page.title, savedTitle: scholarship.title,
-          previous: scholarship.deadline, body: page.evidenceText ?? page.cleanText, excerpt,
+          previous: scholarship.deadline, previousPrecision: scholarship.deadlinePrecision,
+          body: page.evidenceText ?? page.cleanText, excerpt,
         })
       : undefined;
     const guardText = (text: string) =>
       guardDeadlineText(guardFundingText(text, funding, fallback), deadline, fallback);
     verification.summary = guardText(verification.summary);
     verification.evidenceNotes = guardText(verification.evidenceNotes);
-    return this.recordVerification(scholarshipId, scholarship.sources[0]?.id, target, verification, {
+    return this.recordVerification(scholarship, scholarship.sources[0]?.id, target, verification, {
       model: aiResult.model,
       latencyMs: aiResult.latencyMs,
       tokensUsed: aiResult.totalTokens,
@@ -254,33 +255,43 @@ ${outputInstructions}`;
   }
 
   private async recordVerification(
-    scholarshipId: string,
+    scholarship: Pick<Scholarship, 'id' | 'deadline' | 'deadlinePrecision'>,
     sourceId: string | undefined,
     target: URL,
     verification: ScholarshipVerificationOutput,
     aiMetrics: VerificationExecutionResult['aiMetrics'],
-    deadline?: Date
+    deadline?: VerifiedDeadline
   ): Promise<VerificationExecutionResult> {
+    const scholarshipId = scholarship.id;
     // Safety rule: Any scholarship marked SUSPICIOUS strictly prohibits automated application
     const isEligibleForAutoFill = verification.status !== 'SUSPICIOUS';
 
     // Update Scholarship in PostgreSQL
-    const updateData: any = {
+    const updateData: Prisma.ScholarshipUpdateInput = {
       verificationStatus: verification.status,
       verificationScore: verification.confidenceScore,
       verificationSummary: verification.summary,
+      ...deadline,
     };
 
-    if (deadline) updateData.deadline = deadline;
-
     if (verification.detectedFundingType) {
-      updateData.fundingType = verification.detectedFundingType as FundingType;
+      updateData.fundingType = verification.detectedFundingType;
     }
 
-    await this.prisma.scholarship.update({
-      where: { id: scholarshipId },
-      data: updateData,
-    });
+    // A slower verification must not overwrite a cutoff changed during AI analysis.
+    try {
+      await this.prisma.scholarship.update({
+        where: { id: scholarshipId, ...(deadline && {
+          deadline: scholarship.deadline, deadlinePrecision: scholarship.deadlinePrecision,
+        }) },
+        data: updateData,
+      });
+    } catch (error) {
+      if (deadline && error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new AppError('The scholarship changed during verification. Refresh and retry.', 409, 'STALE_DEADLINE');
+      }
+      throw error;
+    }
 
     // Update or Create ScholarshipSource entry
     if (sourceId) {

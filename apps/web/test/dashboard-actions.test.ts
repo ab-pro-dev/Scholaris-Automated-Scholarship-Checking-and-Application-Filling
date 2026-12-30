@@ -62,7 +62,34 @@ test('deadline order puts upcoming dates ahead of past, invalid, submitted and b
   }
 });
 
-for (const zone of ['America/Los_Angeles', 'Africa/Addis_Ababa', 'Asia/Tokyo', 'Pacific/Kiritimati']) {
+for (const zone of ['UTC', 'America/Los_Angeles', 'Africa/Addis_Ababa', 'Asia/Tokyo', 'Pacific/Kiritimati']) {
+  test('identical midnight values retain their precision in ' + zone, t => {
+    const before = process.env.TZ;
+    t.after(() => { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; });
+    process.env.TZ = zone;
+    const deadline = '2027-03-19T00:00:00.000Z';
+    const cutoff = Date.parse(deadline);
+    const exact = { id: 'a', title: 'Exact', deadline, deadlinePrecision: 'EXACT' } as const;
+    const calendar = { id: 'b', title: 'Calendar', deadline, deadlinePrecision: 'DATE_ONLY' } as const;
+    assert.equal(deadlineInfo(exact, cutoff - 1)?.passed, false);
+    assert.equal(deadlineInfo(exact, cutoff)?.passed, true);
+    assert.equal(deadlineInfo(exact, cutoff)?.dateTime, deadline);
+    assert.equal(deadlineInfo(calendar, cutoff)?.dateTime, '2027-03-19');
+    assert.equal(deadlineInfo(calendar, cutoff)?.unconfirmed, false);
+    assert.equal(deadlineWindow(calendar)?.expires, new Date(2027, 2, 20).getTime());
+    for (const legacy of [{ deadline }, { deadline, deadlinePrecision: null }]) {
+      assert.equal(deadlineInfo(legacy, cutoff)?.unconfirmed, true);
+      assert.equal(deadlineWindow(legacy)?.expires, deadlineWindow(calendar)?.expires);
+    }
+    assert.equal(deadlineInfo({ deadline: '2027-03-19T13:00:00Z' }, cutoff)?.dateOnly, false);
+    assert.equal(deadlineInfo({ deadline: null, deadlinePrecision: null }, cutoff), null);
+    const first = { ...item('DRAFT'), scholarship: exact };
+    const second = { ...item('DRAFT'), scholarship: calendar };
+    assert.ok(compareDeadlines(first, second, cutoff - 1) < 0);
+    assert.ok(compareDeadlines(first, second, cutoff) > 0);
+    assert.equal(nextApplication([first, second], cutoff), second);
+  });
+
   test('date-only reminders follow local calendar days in ' + zone, t => {
     const before = process.env.TZ;
     t.after(() => { if (before === undefined) delete process.env.TZ; else process.env.TZ = before; });

@@ -1,6 +1,6 @@
 // Run explicitly with --live. Reviewed 2026-12-29. Recheck labels before a new cycle.
 import { AISchemaValidationError, type AIExecutionOptions } from '@scholaris/ai';
-import type { PrismaClient } from '@scholaris/database';
+import type { DeadlinePrecision, PrismaClient } from '@scholaris/database';
 import { aiService, hasAIProvider } from '../src/config/ai.js';
 import { AIAuditService } from '../src/modules/ai/ai-audit.service.js';
 import { ScholarshipFetcherService } from '../src/modules/scholarships/scholarship-fetcher.service.js';
@@ -10,9 +10,9 @@ import {
 
 // null means there is no single current application deadline for the whole page.
 const cases = [
-  { id: 'sanctuary', providerName: 'University of Bristol', expected: '2027-03-31T00:00:00.000Z',
+  { id: 'sanctuary', providerName: 'University of Bristol', expected: '2027-03-31T00:00:00.000Z', precision: 'DATE_ONLY',
     url: 'https://www.bristol.ac.uk/students/support/finances/scholarships/sanctuary-scholarship/' },
-  { id: 'think-big', providerName: 'University of Bristol', expected: '2027-03-19T13:00:00.000Z',
+  { id: 'think-big', providerName: 'University of Bristol', expected: '2027-03-19T13:00:00.000Z', precision: 'EXACT',
     url: 'https://www.bristol.ac.uk/students/support/finances/scholarships/think-big-scholarships/' },
   { id: 'regional', providerName: 'Gates Cambridge', expected: null,
     url: 'https://www.gatescambridge.org/apply/timeline/' },
@@ -43,7 +43,7 @@ if (!process.argv.includes('--live') || !hasAIProvider) {
 const ids = process.argv.slice(2).filter(arg => arg !== '--live');
 if (ids.some(id => !cases.some(entry => entry.id === id))) throw new Error('Unknown deadline case');
 
-for (const { id, url, expected, providerName } of cases) {
+for (const { id, url, expected, providerName, precision = null } of cases) {
   if (ids.length && !ids.includes(id)) continue;
   const fetcher = new ScholarshipFetcherService({ timeoutMs: 20_000 });
   const page = await fetcher.fetchSafeContent(url).catch(() => null);
@@ -54,11 +54,13 @@ for (const { id, url, expected, providerName } of cases) {
   }
   fetcher.fetchSafeContent = async () => page;
   let saved: string | null = null;
+  let savedPrecision: DeadlinePrecision | null = null;
   const memory = {
     scholarship: {
-      findUnique: async () => ({ websiteUrl: url, title: page.title, providerName, sources: [] }),
-      update: async ({ data }: { data: { deadline?: Date } }) => {
+      findUnique: async () => ({ id, websiteUrl: url, title: page.title, providerName, sources: [] }),
+      update: async ({ data }: { data: { deadline?: Date; deadlinePrecision?: DeadlinePrecision } }) => {
         saved = data.deadline?.toISOString() ?? null;
+        savedPrecision = data.deadlinePrecision ?? null;
       },
     },
     scholarshipSource: { create: async () => ({}) },
@@ -67,9 +69,9 @@ for (const { id, url, expected, providerName } of cases) {
   const audit = new EvaluationAudit(memory, aiService);
   try {
     const report = await new ScholarshipVerificationService(memory, audit, fetcher).verifyScholarship(id);
-    const match = saved === expected;
+    const match = saved === expected && savedPrecision === precision;
     console.log(JSON.stringify({ id, expected, model: audit.model, candidate: audit.candidate,
-      status: report.status, saved, match }));
+      status: report.status, saved, savedPrecision, match }));
     if (!match) process.exitCode = 1;
   } catch (error) {
     console.log(JSON.stringify({ id, expected, error: error instanceof AISchemaValidationError

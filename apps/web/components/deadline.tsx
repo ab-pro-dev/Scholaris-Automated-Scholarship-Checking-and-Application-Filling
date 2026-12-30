@@ -1,10 +1,10 @@
 'use client';
 
 import { useEffect, useReducer } from 'react';
-import { deadlineInfo, deadlineWindow } from '@/lib/deadlines';
+import { deadlineInfo, deadlineWindow, type DeadlineSource } from '@/lib/deadlines';
 
 // One timer per list, refreshed on return from a suspended/background tab.
-export function useDeadlineClock(values: (string | null | undefined)[]) {
+export function useDeadlineClock(values: (DeadlineSource | null | undefined)[]) {
   const [, refresh] = useReducer(n => n + 1, 0);
   const now = Date.now();
   const tomorrow = new Date(now);
@@ -30,12 +30,13 @@ export function useDeadlineClock(values: (string | null | undefined)[]) {
 export function DeadlineText({ info }: { info: NonNullable<ReturnType<typeof deadlineInfo>> }) {
   return (
     <time dateTime={info.dateTime} className={info.passed ? 'font-semibold text-amber-900 dark:text-amber-200' : undefined}>
-      {info.label} · {info.formatted}{info.dateOnly && ' · Time not listed'}
+      {info.label} · {info.formatted}
+      {info.unconfirmed ? ' · Confirm time with sponsor' : info.dateOnly && ' · Time not listed'}
     </time>
   );
 }
 
-export function Deadline({ value }: { value: string }) {
+export function Deadline({ value }: { value: DeadlineSource }) {
   const now = useDeadlineClock([value]);
   const info = deadlineInfo(value, now);
   return info && <DeadlineText info={info} />;

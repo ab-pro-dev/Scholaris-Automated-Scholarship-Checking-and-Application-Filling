@@ -6,13 +6,105 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** Scholaris Intelligence Upgrade, Phase 2 Task 12 verified in-app deadline reminders locally. Midnight UTC precision and production privacy clearance remain outstanding.
+- **Current work** Scholaris Intelligence Upgrade, Phase 2 Task 22 verified the deadline milestone locally. Web lint remains unconfigured. Production preflight, deployment and privacy clearance remain outstanding.
 - **Handoff pilot** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### Phase 2 · Deadline regression fixes (2026-12-30)
+
+Reproduced the loss of exact precision on date-only rechecks at 00:30 and 00:59 UK summer time. The validator now compares the previous instant on both UTC and London calendars. It preserves exact cutoffs and leaves ambiguous legacy records untouched. Boundary tests confirm that 22:59 UTC in summer and 23:30 UTC in winter still allow a genuinely new date. The tracker test checks both the expired label and “View status” for Lakeside Award at 320, 390, 768 and 1360 pixels.
+
+Passed 61 deadline cases within 781 workspace tests (458 API, 193 browser worker, 118 web, 12 AI). The five opt-in integrations passed separately on disposable services. Fresh and upgrade migration rehearsals, rollback checks, Prisma validation, type checks, browser isolation configuration and API, worker and web builds passed. All 35 production browser checks passed. The existing web lint command stopped at the ESLint setup prompt. No lint rules ran and no dependencies were added.
+
+### Phase 2 · Deadline regression review (2026-12-30)
+
+Reviewed the pending milestone against `ab27ce3`. Workspace tests passed 777 cases (454 API, 193 browser worker, 118 web, 12 AI). The five opt-in cases passed separately with disposable services. Both migration rehearsals, Prisma validation, workspace type checks, strict evaluator and fixture type checks, browser split configuration and API, worker and web builds passed.
+
+Two issues block the milestone. A 15 June 2027 00:30 UK cutoff stored as 14 June 23:30 UTC lost EXACT precision on a date-only recheck for 15 June. The guard considers only the first minute of the UK summer day. The built browser suite passed 31/35. All four widths expected “Review draft” for an expired award that correctly displays “View status”. A temporary diagnostic using the latter expectation passed all four tracker cases. The tracked test remains unchanged.
+
+The web lint command opened an ESLint configuration prompt and exited without linting. No dependencies or settings were changed. The deadline migration, integration test and database rehearsal files must be included with the tracked changes. Exclude local design-tool state, the repository bundle and generated Next.js declarations.
+
+### Phase 2 · Local API and dashboard smoke test (2026-12-30)
+
+Started Fastify via `buildApp` without job recovery loops and ran Next.js locally in cookie mode. Chromium used a temporary password account and three draft applications in the upgraded database. Login, protected reads, refresh on navigation and logout passed. The refresh cookie was Secure, HttpOnly and SameSite Strict. Logout returned 204, revoked the session and an anonymous application request returned 401.
+
+The first fixture was outside the dashboard’s seven-day reminder window. After correcting the fixture and restarting Next.js with the test API origin, the final run passed without page exceptions. At 1360 × 900 in Addis Ababa, exact midnight UTC appeared as 3:00 AM on the dashboard. Scholarship details, tracker and all three reviews distinguished that time, “Time not listed” and “Confirm time with sponsor”. The two known precisions used the deadline validator with synthetic evidence. Legacy precision was null. No live AI, external sign-in, filling, handoff or submission was tested.
+
+Removed the temporary user, applications and scholarships. Verified no test scholarships, login sessions or refresh credentials remained. Stopped both test servers.
+
+### Phase 2 · Local database upgrade (2026-12-30)
+
+With explicit approval, verified the private backup checksum and restored it again in an isolated PostgreSQL container. All 21 original tables matched the local source. The local schema still matched the original baseline and there were no other database connections or running application writers.
+
+Registered `0_init` as applied on local `scholaris` and deployed login sessions, handoff reservations, handoff read and deadline precision. All five migration checksums matched. Prisma status was current and schema diff was empty. All original row values were preserved. Verified 17 validated check constraints, both partial unique indexes, default user fields, null legacy precision and empty new tables.
+
+Regenerated Prisma Client and read the new user and scholarship fields and all three added tables in a read-only transaction. Removed the temporary cluster and retained the private pre-upgrade archive. Production was untouched. The deadline migration and related code still need to be committed together.
+
+### Phase 2 · Local backup and restored upgrade (2026-12-30)
+
+Saved a private PostgreSQL custom archive and SHA-256 checksum outside the repository. The backup directory is owner-only and the archive has mode 0600. It contains application data without database role definitions or ACLs. No archive encryption was added.
+
+Restored into an isolated PostgreSQL 16 container with temporary data storage. All original values across 21 tables matched the source. The restored schema matched the baseline at `f3130f2`. Registered `0_init` on the copy, applied the four subsequent migrations and repeated deployment with no pending changes. Prisma status and schema comparison passed. All five migration checksums matched. Verified 17 validated check constraints, two partial unique indexes, expected defaults and empty new tables. All original row values still matched.
+
+Stopped the temporary container and confirmed the source retained its original rows and still had no migration history. No production environment was accessed. Recheck the local baseline and backup freshness before any approved source change.
+
+### Phase 2 · Read-only migration preflight (2026-12-30)
+
+Both workspace database settings point to local PostgreSQL 16.16, database `scholaris`, schema `public`. No separate production target was identified. The following findings apply only to this local instance.
+
+- Prisma status exited 1 with all five migrations pending. PostgreSQL has 21 application tables and no `_prisma_migrations` table. Running deployment directly would attempt to create existing objects.
+- Prisma diff against the schema at `f3130f2` exited 0. The original `0_init` SQL is unchanged. Catalog inspection found no user triggers, public views, routines, policies, check constraints, partial or expression indexes, or unvalidated constraints.
+- Diff against the working schema exited 2. Missing objects include login sessions, refresh credentials, user session fields, handoff reservations and deadline precision. The nullable deadline remains TIMESTAMP(3) without time zone. The only scholarship has no deadline. Midnight and other populated counts are both zero.
+- No restorable backup was verified. A persistent Docker volume alone does not establish recovery readiness. No source data, schema or migration metadata changed.
+
+Follow the [existing database procedure](DEPLOYMENT.md#3-database-migrations--first-boot). Back up and restore privately, compare the restored baseline, then rehearse recording only `0_init` as applied and running the four subsequent migrations on that copy. Check row preservation, constraints and final schema before requesting approval for the source. For an application rollback, pause incompatible writers and retain recorded precision as described in the [rollout plan](ARCHITECTURE.md#proposed-deadline-precision-migration).
+
+### Phase 2 · Live deadline precision evaluation (2026-12-30)
+
+Ran the [deadline evaluator](../apps/api/scripts/evaluate-deadlines.ts) with the [six reviewed public pages](#phase-2--live-deadline-evaluation-2026-12-29) and in-memory persistence. The roadmap previously described these as synthetic. The first run exited 1 after a fetch or redirect failure for Think Big. All five completed cases matched. The targeted `--live think-big` retry exited 0 and matched.
+
+| Page | Gemini candidate | Verification write |
+| --- | --- | --- |
+| Bristol Sanctuary | 2027-03-31 | 2027-03-31T00:00:00Z, DATE_ONLY |
+| Bristol Think Big | 2027-03-19 | 2027-03-19T13:00:00Z, EXACT |
+| Gates Cambridge | 2026-10-14 | None |
+| Reading | 2027-01-18 | None |
+| Chevening | AI skipped, UNCERTAIN | None |
+| Black Hawk College | 2026-06-05 | None |
+
+All six decisions matched across attempts. Five used `gemini-3.5-flash-lite`. Evidence checks kept three unsuitable candidates out of the deadline fields. This measures the full verification flow on a small sample. No existing database was changed.
+
+### Phase 2 · Deadline precision writes (2026-12-30)
+
+Verification saves supported deadlines and precision together. An explicit midnight is EXACT. A same-day date without a time preserves an exact cutoff and leaves legacy precision unknown. A supported change of day replaces both fields. A concurrent change to either field prevents a stale write and returns a 409 conflict.
+
+Passed API and strict fixture type checks, 154 focused tests and both fresh and upgrade PostgreSQL rehearsals using synthetic pages and a fixture AI provider. The expected Prisma conflict was exercised on both databases. No existing database was migrated. The six-case evaluation now checks precision and awaits a live run.
+
+### Phase 2 · Deadline precision readers (2026-12-30)
+
+API responses and shared types now carry nullable precision. The dashboard, tracker, scholarship details and application review use it for display, sorting and reminder transitions. Exact midnight expires at the stored instant. Date-only records retain their calendar day. Missing or null precision uses the legacy convention with a sponsor confirmation message for midnight.
+
+Tested authenticated catalog, detail, application list and review responses against both fresh and upgraded disposable PostgreSQL databases. Passed 118 web tests, 151 focused API tests and web, API and shared type checks. Chromium checks with synthetic responses covered UTC, Los Angeles, Addis Ababa and Tokyo at 390, 768 and 1280 pixels. Exact midnight changed state without a reload. Unit tests also covered Kiritimati.
+
+The generated client requires the new column. No existing database was migrated. Writers remain unchanged, so new verification results still need paired precision writes.
+
+### Phase 2 · Deadline precision rehearsal (2026-12-30)
+
+Prepared the nullable precision enum and database constraint. Rehearsed with `bash packages/database/test/deadline-migration.sh` on a disposable PostgreSQL 16.16 container. Compared every previous field on four synthetic rows, including two identical midnight timestamps, a millisecond cutoff and a missing date. All remained unchanged with null precision. A simulated failure rolled back the column and enum. Both upgrade and fresh installations passed repeat deployment, migration status and Prisma drift checks.
+
+The isolated Prisma client round-tripped exact midnight, date-only midnight, a precise non-midnight timestamp, legacy precision and clearing both values. PostgreSQL rejected both precision values without a deadline and DATE_ONLY with a non-midnight value. Schema validation, database type checking and the existing login migration suite passed, including authentication and handoff tests on both installation paths.
+
+No existing database was migrated. Apply the migration before deploying a client that selects the new field. Existing API and web behavior still use the previous date convention.
+
+### Phase 2 · Deadline precision design (2026-12-30)
+
+Traced the verifier, Prisma storage, shared DTOs, application projections and web reminders. Running the existing parser and web helper with a simulated March 2027 award produced the same timestamp for 19 March and 19 March at midnight GMT. Under America/Los_Angeles both expired at 07:00 UTC on 20 March, 31 hours late for the precise cutoff. The 13:00 UTC control expired correctly.
+
+The current Prisma schema passed validation. A read-only aggregate on the local database found one scholarship with no deadline. Production counts are unknown. The [migration proposal](ARCHITECTURE.md#proposed-deadline-precision-migration) preserves ambiguous legacy values and documents rollout and rollback checks. No migration, schema edits or data writes were performed.
 
 ### Phase 2 · In-app deadline reminders (2026-12-29)
 
@@ -1247,4 +1339,4 @@ Repeat with `pnpm --dir apps/api exec vitest run test/scholarship-verification.t
 
 ## 5. Next Recommended Task
 
-Plan explicit deadline precision and review migration options before changing the schema. Physical-device testing remains pending. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Configure workspace lint and add CI enforcement. Exclude generated declarations, local design-tool state and the repository bundle. Physical-device testing remains pending. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

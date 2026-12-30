@@ -26,7 +26,7 @@ function DateInfo({ item, now }: { item: Application; now: number }) {
       Updated {date.toLocaleDateString(undefined, { dateStyle: 'medium' })}
     </time> : null;
   }
-  const info = deadlineInfo(item.scholarship?.deadline, now);
+  const info = deadlineInfo(item.scholarship, now);
   if (!info) return <span>No deadline listed</span>;
   return (
     <span className={`inline-flex items-center gap-1.5 ${info.days <= 7 ? 'text-[var(--accent-ink)]' : ''}`}>
@@ -58,7 +58,7 @@ function ApplicationRow({ item, now }: { item: Application; now: number }) {
   const color = blocked || failed ? 'text-red-800 dark:text-red-300'
     : submitted ? 'text-emerald-800 dark:text-emerald-300' : action ? 'text-[var(--accent-ink)]' : 'text-[var(--ink-2)]';
   const showMatch = action && !failed && typeof percent === 'number' && percent > 0 && percent <= 100;
-  const passed = (deadlineWindow(scholarship?.deadline)?.expires ?? Infinity) <= now;
+  const passed = (deadlineWindow(scholarship)?.expires ?? Infinity) <= now;
   const button = submitted ? 'View details' : passed ? 'View status' : action?.button ?? 'View status';
   return (
     <li className="tracker-row">
@@ -124,7 +124,7 @@ export default function ApplicationsTrackerPage() {
     return () => { active = false; };
   }, [attempt]);
 
-  const now = useDeadlineClock(items.map(item => item.scholarship?.deadline));
+  const now = useDeadlineClock(items.map(item => item.scholarship));
   const term = search.trim().toLowerCase();
   const visible = items.filter(item => {
     if (!matchesStatus(item, filter)) return false;

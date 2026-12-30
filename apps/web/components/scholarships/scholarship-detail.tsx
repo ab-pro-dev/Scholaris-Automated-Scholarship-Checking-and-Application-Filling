@@ -43,7 +43,7 @@ function Source({ item }: { item: Listing }) {
             <a href={website.href} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 underline">
               {website.hostname} <ExternalLink size={14} aria-label="Opens in a new tab" />
             </a>)}
-        {item.deadline && <Deadline value={item.deadline} />}
+        {item.deadline && <Deadline value={item} />}
       </div>
       {pending ? <p>Verify this source to check for warning signs before sharing your details.</p> :
         <p className="leading-relaxed text-[var(--ink-2)]">{item.verificationSummary}</p>}

@@ -109,11 +109,11 @@ export default function DashboardPage() {
   }, [attempt]);
 
   const name = account?.profile?.firstName?.trim();
-  const now = useDeadlineClock(items?.map(item => item.scholarship?.deadline) ?? []);
+  const now = useDeadlineClock(items?.map(item => item.scholarship) ?? []);
   const active = items?.filter(item => needsAttention(item, now)) ?? [];
   const attention = active.length;
   const next = active.sort((a, b) => compareDeadlines(a, b, now))[0];
-  const due = deadlineInfo(next?.scholarship?.deadline, now);
+  const due = deadlineInfo(next?.scholarship, now);
   const passed = (items?.filter(item => applicationAction(item)).length ?? 0) - attention;
   const nationality = account?.profile?.nationality;
   return (

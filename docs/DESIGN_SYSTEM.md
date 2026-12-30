@@ -2,7 +2,7 @@
 
 ## Deadline reminders
 
-Show the published calendar day with “Time not listed” when a cutoff is unknown. Display exact cutoffs in the browser's local time with a zone label. Keep reminder text separate from application status. A passed deadline changes the reminder and leaves the application accessible for review. The dashboard highlights the nearest actionable deadline within seven days and links to the tracker for passed dates.
+Show the published calendar day with “Time not listed” for date-only deadlines. For legacy midnight entries with unknown precision, show “Confirm time with sponsor”. Display exact cutoffs, including midnight UTC, in the browser's local time with a zone label. Keep reminder text separate from application status. A passed deadline changes the reminder and leaves the application accessible for review. The dashboard highlights the nearest actionable deadline within seven days and links to the tracker for passed dates.
 
 ## Orbit frontend redesign
 

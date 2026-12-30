@@ -1,3 +1,5 @@
+import type { DeadlinePrecision } from '@scholaris/types';
+
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_URL?.replace(/\/$/, '') || 'http://localhost:3001';
 const cookieMode = process.env.NEXT_PUBLIC_AUTH_SESSION_MODE === 'cookie';
@@ -301,6 +303,7 @@ export interface DashboardApplicationItem {
     providerName?: string | null;
     provider?: string | null;
     deadline?: string | null;
+    deadlinePrecision?: DeadlinePrecision | null;
     verificationStatus?: string | null;
   };
 }

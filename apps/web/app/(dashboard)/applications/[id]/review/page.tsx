@@ -500,7 +500,7 @@ function Review({ applicationId }: { applicationId: string }) {
           <h1 className="text-3xl sm:text-5xl font-bold tracking-[-.035em]">{scholarship?.title || 'Application review'}</h1>
           <p className="mt-3 flex flex-wrap gap-x-3 text-[var(--ink-2)]">
             {scholarship?.providerName}
-            {scholarship?.deadline && <Deadline value={scholarship.deadline} />}
+            {scholarship?.deadline && <Deadline value={scholarship} />}
           </p>
         </div>
         <button className="review-button" disabled={busy} onClick={() => loadReview()}>Refresh status</button>

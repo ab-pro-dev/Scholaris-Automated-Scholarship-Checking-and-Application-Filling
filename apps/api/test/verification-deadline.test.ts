@@ -10,7 +10,7 @@ const evidence = { candidate, pageTitle: title, savedTitle: title, body, excerpt
 function checkPage(text: string, date = candidate, heading = title, now = today) {
   return supportedDeadline({
     pageTitle: heading, savedTitle: heading, body: text, excerpt: text, candidate: date,
-  }, now)?.toISOString();
+  }, now)?.deadline.toISOString();
 }
 
 it('connects a separate closing date to the open intake on an award page', () => {
@@ -74,7 +74,7 @@ it.each([
   'Merit Scholarship. Application deadline: 15 June 2027.',
 ])('accepts a complete application date in %s', sentence => {
   expect(supportedDeadline({ ...evidence, body: sentence, excerpt: sentence }, today))
-    .toEqual(new Date(candidate));
+    .toEqual({ deadline: new Date(candidate), deadlinePrecision: 'DATE_ONLY' });
 });
 
 it.each([
@@ -114,7 +114,7 @@ it.each([
 ] as const)('checks the UTC calendar date %s', (date, accepted) => {
   const sentence = title + ' applications close ' + date;
   const result = supportedDeadline({ ...evidence, candidate: date, body: sentence, excerpt: sentence }, today);
-  expect(result?.toISOString().slice(0, 10)).toBe(accepted ? date : undefined);
+  expect(result?.deadline.toISOString().slice(0, 10)).toBe(accepted ? date : undefined);
 });
 
 it('accepts a previous-year closing date for an explicitly matched intake', () => {
@@ -122,21 +122,55 @@ it('accepts a previous-year closing date for an explicitly matched intake', () =
   expect(supportedDeadline({
     ...evidence, savedTitle: 'Merit Scholarship 2027', candidate: '2026-12-30',
     body: sentence, excerpt: sentence,
-  }, today)).toEqual(new Date('2026-12-30'));
+  }, today)).toEqual({ deadline: new Date('2026-12-30'), deadlinePrecision: 'DATE_ONLY' });
 });
 
-it('preserves a precise closing time on the same date', () => {
-  const previous = new Date('2027-06-15T19:30:00Z');
-  expect(supportedDeadline({ ...evidence, previous }, today)).toEqual(previous);
+it.each(['2027-06-15T19:30:00Z', '2027-06-15T00:00:00Z', '2027-06-14T23:00:00Z'])(
+  'keeps a precise cutoff on a date-only recheck of %s', value => {
+    const previous = new Date(value);
+    expect(supportedDeadline({ ...evidence, previous, previousPrecision: 'EXACT' }, today))
+      .toEqual({ deadline: previous, deadlinePrecision: 'EXACT' });
+    expect(supportedDeadline({ ...evidence, previous, previousPrecision: null }, today)).toBeUndefined();
+  });
+
+it.each(['30', '59'])('preserves a 00:%s UK summer cutoff when only its local date is repeated', minute => {
+  const sentence = `Merit Scholarship applications close 15 June 2027 at 12:${minute} am UK time.`;
+  const exact = supportedDeadline({ ...evidence, body: sentence, excerpt: sentence }, today);
+  const previous = new Date(`2027-06-14T23:${minute}:00Z`);
+  expect(exact).toEqual({ deadline: previous, deadlinePrecision: 'EXACT' });
+  expect(supportedDeadline({ ...evidence, previous, previousPrecision: 'EXACT' }, today)).toEqual(exact);
+  expect(supportedDeadline({ ...evidence, previous, previousPrecision: null }, today)).toBeUndefined();
+});
+
+it.each([
+  ['2027-06-14T22:59:00Z', '2027-06-15'],
+  ['2027-01-14T23:30:00Z', '2027-01-15'],
+])('accepts a new calendar date when %s is still the prior day in London', (iso, date) => {
+  const sentence = title + ' applications close ' + date;
+  expect(supportedDeadline({
+    ...evidence, candidate: date, body: sentence, excerpt: sentence,
+    previous: new Date(iso), previousPrecision: 'EXACT',
+  }, today)).toEqual({ deadline: new Date(date), deadlinePrecision: 'DATE_ONLY' });
+});
+
+it('distinguishes and explains exact midnight even when the timestamp is unchanged', () => {
+  const sentence = 'Merit Scholarship applications close 15 June 2027 at 12 am GMT.';
+  const exact = supportedDeadline({ ...evidence, body: sentence, excerpt: sentence,
+    previous: new Date(candidate), previousPrecision: 'DATE_ONLY' }, today);
+  expect(exact).toEqual({ deadline: new Date(candidate), deadlinePrecision: 'EXACT' });
+  expect(guardDeadlineText('Apply by June 15, 2027', exact, 'Check sponsor'))
+    .toBe('Application deadline: 2027-06-15 at 00:00 UTC.');
 });
 
 it('includes a verified UTC closing time in the saved explanation', () => {
-  expect(guardDeadlineText('Apply by June 15, 2027', new Date('2027-06-15T12:00:00Z'), 'Check sponsor'))
+  expect(guardDeadlineText('Apply by June 15, 2027', {
+    deadline: new Date('2027-06-15T12:00:00Z'), deadlinePrecision: 'EXACT',
+  }, 'Check sponsor'))
     .toBe('Application deadline: 2027-06-15 at 12:00 UTC.');
 });
 
 it('replaces an unconfirmed date in prose without trusting the model wording', () => {
   expect(guardDeadlineText('Submit before June 20, 2027.', undefined, 'Check sponsor')).toBe('Check sponsor');
-  expect(guardDeadlineText('Deadline: 2027-06-20', new Date(candidate), 'Check sponsor'))
+  expect(guardDeadlineText('Deadline: 2027-06-20', { deadline: new Date(candidate), deadlinePrecision: 'DATE_ONLY' }, 'Check sponsor'))
     .toBe('Application deadline: 2027-06-15.');
 });

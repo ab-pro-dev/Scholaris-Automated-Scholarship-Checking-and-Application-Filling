@@ -1,4 +1,5 @@
 import { awardName } from './verification-funding.js';
+import type { DeadlinePrecision } from '@scholaris/database';
 
 const months = 'january february march april may june july august september october november december'.split(' ');
 const cycleLabel = /\b(20\d{2})(?:[-/–](?:20)?\d{2})?\b/;
@@ -24,6 +25,7 @@ function calendarDate(text: string): string | undefined {
   if (Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === iso) return iso;
 }
 
+const londonDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/London' });
 const londonClock = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Europe/London', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
@@ -96,11 +98,17 @@ interface DeadlineEvidence {
   pageTitle: string;
   savedTitle: string;
   previous?: Date | null;
+  previousPrecision?: DeadlinePrecision | null;
   body: string;
   excerpt: string;
 }
 
-export function supportedDeadline(input: DeadlineEvidence, today = new Date()): Date | undefined {
+export interface VerifiedDeadline {
+  deadline: Date;
+  deadlinePrecision: DeadlinePrecision;
+}
+
+export function supportedDeadline(input: DeadlineEvidence, today = new Date()): VerifiedDeadline | undefined {
   const { candidate, pageTitle, savedTitle, previous, body, excerpt } = input;
   if (calendarDate(candidate) !== candidate || candidate < today.toISOString().slice(0, 10)) return;
   // A separate correction may supersede a matching date outside the AI excerpt.
@@ -162,15 +170,26 @@ export function supportedDeadline(input: DeadlineEvidence, today = new Date()): 
     confirmed = true;
   }
   if (!confirmed) return;
-  if (instant) return instant;
-  // Do not discard a more precise closing time on a matching date.
-  return previous?.toISOString().slice(0, 10) === candidate ? previous : new Date(candidate);
+  if (instant) return { deadline: instant, deadlinePrecision: 'EXACT' };
+  if (previous && input.previousPrecision !== 'DATE_ONLY') {
+    // The first hour of a UK summer day falls on the previous UTC date.
+    // Without the original zone, a match on either calendar is inconclusive.
+    const sameDay = previous.toISOString().slice(0, 10) === candidate ||
+      londonDay.format(previous) === londonDay.format(new Date(candidate));
+    if (sameDay) {
+      // Keep legacy data untouched when the original precision is unknown.
+      if (input.previousPrecision !== 'EXACT') return;
+      return { deadline: previous, deadlinePrecision: 'EXACT' };
+    }
+  }
+  return { deadline: new Date(candidate), deadlinePrecision: 'DATE_ONLY' };
 }
 
-export function guardDeadlineText(text: string, deadline: Date | undefined, fallback: string): string {
+export function guardDeadlineText(text: string, deadline: VerifiedDeadline | undefined, fallback: string): string {
   if (!/\b(?:deadlines?|apply by|applications? (?:close|due)|closing date|20\d{2}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/20\d{2}|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*[ ,]+(?:\d{1,2}[ ,]+)?20\d{2})\b/i.test(text)) return text;
   if (!deadline) return fallback;
-  const iso = deadline.toISOString();
+  const iso = deadline.deadline.toISOString();
   const time = iso.slice(11, 16);
-  return 'Application deadline: ' + iso.slice(0, 10) + (time === '00:00' ? '.' : ' at ' + time + ' UTC.');
+  return 'Application deadline: ' + iso.slice(0, 10) +
+    (deadline.deadlinePrecision === 'DATE_ONLY' ? '.' : ' at ' + time + ' UTC.');
 }

@@ -31,7 +31,7 @@ export function statusLabel(item: StatusInput) {
 
 // The API returns the most recently updated application first within each priority.
 export function needsAttention(item: StatusInput, now: number) {
-  return !!applicationAction(item) && (deadlineWindow(item.scholarship?.deadline)?.expires ?? Infinity) > now;
+  return !!applicationAction(item) && (deadlineWindow(item.scholarship)?.expires ?? Infinity) > now;
 }
 
 export function nextApplication(items: DashboardApplicationItem[], now = Date.now()) {
@@ -56,7 +56,7 @@ export function matchesStatus(item: DashboardApplicationItem, filter: string) {
 
 function activeDeadline(item: DashboardApplicationItem) {
   if (item.status === 'SUBMITTED' || item.scholarship?.verificationStatus === 'SUSPICIOUS') return null;
-  return deadlineWindow(item.scholarship?.deadline)?.expires ?? null;
+  return deadlineWindow(item.scholarship)?.expires ?? null;
 }
 
 export function compareDeadlines(a: DashboardApplicationItem, b: DashboardApplicationItem, now: number) {

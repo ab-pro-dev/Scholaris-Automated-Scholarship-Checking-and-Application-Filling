@@ -195,6 +195,29 @@ erDiagram
 
 ---
 
+### Proposed deadline precision migration
+
+**Phase 2 Tasks 13–20, 2026-12-30. Applied and verified locally.** The [migration](../packages/database/prisma/migrations/20261230000000_deadline_precision/migration.sql) preserves the existing `Scholarship.deadline` column as PostgreSQL `TIMESTAMP(3)` and adds nullable `deadlinePrecision` with values `DATE_ONLY` and `EXACT`, without a default. Readers and paired verification writes are implemented. Writes compare the previously read timestamp and precision to prevent concurrent overwrites. Production deployment remains pending. Generate the workspace API client with `pnpm --dir packages/database db:generate` before running `bash packages/database/test/deadline-migration.sh` from the repository root. The test also generates an isolated constraint-test client and removes its disposable Docker cluster on exit.
+
+| Deadline | Precision | Interpretation |
+| --- | --- | --- |
+| Null | Null | No deadline. Hide reminders. |
+| Midnight UTC | DATE_ONLY | Preserve the published calendar day. Show “Time not listed” and move to passed at the next local midnight. |
+| Any timestamp, including midnight UTC | EXACT | Use the UTC instant. Display local time and zone. Expire at or after that instant. |
+| Existing timestamp | Null or field absent | Legacy precision unknown. Keep the current display convention until evidence establishes precision. For ambiguous midnight show that time is unconfirmed and direct students to the sponsor. |
+
+**Evidence and writes.** In `verification-deadline.ts`, return the date and precision together from the validated source, before converting the cutoff to a Date. An explicit, unambiguous clock and zone yield EXACT. A complete calendar date without a time yields DATE_ONLY. Unsupported or ambiguous times must still fail validation. Pass both values through `guardDeadlineText` and `recordVerification`. Preserve 00:00 UTC in exact explanations. Update both fields atomically, clear both together and leave both untouched on inconclusive evidence. Preserve a known precise cutoff when a later check supplies only the same calendar date. Do not relabel an ambiguous historical midnight based solely on its timestamp.
+
+**Read path.** Expose optional nullable precision beside `deadline` in `ScholarshipDTO`, `ApplicationDashboardItemDTO`, the application review DTO and the web dashboard client. Check the catalog response and update both the list projection and review serializer in `application.service.ts`. Pass precision into the web deadline helpers, reminder clock, sorting, dashboard, tracker, detail and review components. Use the old midnight heuristic only for legacy responses. Submission status and authorization stay independent of reminder state.
+
+**Rollout after approval**
+
+1. Inventory missing, midnight and other deadlines using aggregate counts on the target database. Take a restorable backup. Rehearse on disposable PostgreSQL with synthetic legacy rows including both kinds of midnight. Verify row IDs, timestamps and counts are unchanged.
+2. Add the nullable column and enum via a reviewed Prisma migration. Enforce that non-null precision requires a deadline and DATE_ONLY requires a midnight value. Allow existing rows to retain null precision. Do not convert timestamp types or bulk-classify midnight values.
+3. Ship compatible readers first. Drain older deadline writers before enabling paired writes so a timestamp cannot change under a stale precision flag. Regenerate Prisma clients and verify API responses against the migrated schema. Reverify legacy records only with reliable sponsor evidence. Leave unresolved ones unknown.
+4. Verify exact midnight, date-only and unknown records side by side in UTC, Los Angeles, Addis Ababa and Tokyo. Test a daylight-saving transition, equal timestamps with different precision, prior exact times, rejected evidence, cleared values and old API payloads. Confirm all six live deadline cases retain their expected outcomes.
+5. If rollback is needed, pause deadline writes, revert to compatible readers and retain the added column and data. Resume writes only with paired updates or a compatibility writer that clears precision when changing a deadline. Avoid dropping recorded precision.
+
 ## 4. API Architecture & Communication
 
 All backend endpoints are scoped under `/api/v1` and organized into Fastify route plugins.

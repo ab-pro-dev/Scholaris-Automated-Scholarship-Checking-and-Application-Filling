@@ -154,6 +154,8 @@ export interface DocumentDTO {
 
 export type FundingType = 'FULL' | 'PARTIAL' | 'TUITION_ONLY' | 'STIPEND_ONLY' | 'OTHER';
 
+export type DeadlinePrecision = 'DATE_ONLY' | 'EXACT';
+
 export type VerificationStatus = 'PENDING' | 'VERIFIED' | 'UNCERTAIN' | 'SUSPICIOUS';
 
 export interface ScholarshipDTO {
@@ -163,6 +165,7 @@ export interface ScholarshipDTO {
   websiteUrl: string;
   applicationUrl?: string | null;
   deadline?: string | null;
+  deadlinePrecision?: DeadlinePrecision | null;
   fundingType: FundingType;
   verificationStatus: VerificationStatus;
   verificationScore: number;
@@ -349,6 +352,7 @@ export interface ApplicationDashboardItemDTO extends ApplicationDTO {
     title: string;
     providerName: string;
     deadline: string | null;
+    deadlinePrecision?: DeadlinePrecision | null;
     verificationStatus: VerificationStatus;
     fundingType?: FundingType;
   };
@@ -445,6 +449,7 @@ export interface ApplicationReviewDTO {
     websiteUrl: string;
     applicationUrl?: string | null;
     deadline?: string | null;
+    deadlinePrecision?: DeadlinePrecision | null;
     fundingType: string;
   };
   previewScreenshotUrl?: string | null;

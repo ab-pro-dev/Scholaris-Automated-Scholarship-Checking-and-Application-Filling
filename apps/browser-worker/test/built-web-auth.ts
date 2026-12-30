@@ -751,10 +751,11 @@ for (const width of orbitWidths) {
     assert.doesNotMatch(await rows.nth(3).innerText(), /matched/);
     assert.equal(await rows.nth(5).getByRole('link').getAttribute('href'), '/scholarships');
     assert.doesNotMatch(await rows.nth(5).innerText(), /Continue draft|matched/);
+    assert.match(await rows.nth(8).innerText(), /Deadline passed · Dec 5, 2026/);
     for (const [i, label] of ['Add details', 'Review draft', 'View next steps', 'View details', 'Check status',
-      'Check sources', 'Continue draft', 'View status', 'Review draft', 'View status'].entries()) {
+      'Check sources', 'Continue draft', 'View status', 'View status', 'View status'].entries()) {
       const link = rows.nth(i).getByRole('link');
-      assert.ok((await link.innerText()).startsWith(label));
+      assert.ok((await link.innerText()).startsWith(label), `Expected ${label} for ${records[i].scholarship.title}`);
       if (i !== 5) assert.equal(await link.getAttribute('href'), '/applications/app-' + i + '/review');
     }
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

@@ -78,6 +78,11 @@ enum OCRStatus {
   FAILED
 }
 
+enum DeadlinePrecision {
+  DATE_ONLY
+  EXACT
+}
+
 enum FundingType {
   FULL
   PARTIAL
@@ -409,6 +414,7 @@ model Scholarship {
   websiteUrl          String             @db.Text
   applicationUrl      String?            @db.Text
   deadline            DateTime?
+  deadlinePrecision   DeadlinePrecision?
   fundingType         FundingType        @default(FULL)
   verificationStatus  VerificationStatus @default(PENDING)
   verificationScore   Float              @default(0.0)
