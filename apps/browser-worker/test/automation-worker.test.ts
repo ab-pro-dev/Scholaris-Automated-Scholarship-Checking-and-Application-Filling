@@ -1,3 +1,4 @@
+import type { AutomationJob, BrowserSession } from '@scholaris/database';
 import { fixturePage } from './fixture-page.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import { BrowserPool } from '../src/browser/browser-pool.js';
@@ -13,12 +14,12 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
   const screenshotService = new ScreenshotService(testScreenshotsDir);
 
   // In-memory mock database
-  const automationJobsTable = new Map<string, any>();
-  const browserSessionsTable = new Map<string, any>();
+  const automationJobsTable = new Map<string, Partial<AutomationJob>>();
+  const browserSessionsTable = new Map<string, Partial<BrowserSession>>();
 
   const mockPrisma = {
     automationJob: {
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<AutomationJob> }) => {
         const existing = automationJobsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
         automationJobsTable.set(where.id, updated);
@@ -26,13 +27,13 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
       },
     },
     browserSession: {
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<BrowserSession> }) => {
         const id = 'sess-' + Math.random().toString(36).substring(7);
         const record = { id, ...data, createdAt: new Date() };
         browserSessionsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<BrowserSession> }) => {
         const existing = browserSessionsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
         browserSessionsTable.set(where.id, updated);
@@ -43,9 +44,7 @@ describe('Browser Automation Worker Pipeline (TASK-021)', () => {
 
   afterAll(async () => {
     await browserPool.close();
-    try {
-      await fs.rm(testScreenshotsDir, { recursive: true, force: true });
-    } catch {}
+    await fs.rm(testScreenshotsDir, { recursive: true, force: true });
   });
 
   it('processes VERIFY_URL automation job, capturing title and progress screenshot', async () => {

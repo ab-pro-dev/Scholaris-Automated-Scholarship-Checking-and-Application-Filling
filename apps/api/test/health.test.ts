@@ -1,3 +1,4 @@
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { buildApp } from '../src/app.js';
@@ -52,7 +53,7 @@ describe('Health Check Routes', () => {
           throw err;
         },
       },
-    } as any;
+    } as unknown as DB.PrismaClient;
     await dbDownApp.ready();
 
     try {

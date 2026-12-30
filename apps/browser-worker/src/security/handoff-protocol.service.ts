@@ -57,8 +57,8 @@ export class HandoffProtocolService {
             lastScreenshotUrl: screenshotPath,
           },
         });
-      } catch (err: any) {
-        console.warn(`Could not update browserSession ${browserSessionId}: ${err.message}`);
+      } catch (err) {
+        console.warn(`Could not update browserSession ${browserSessionId}: ${err instanceof Error ? err.message : 'Unknown error'}`);
       }
     }
 
@@ -72,8 +72,8 @@ export class HandoffProtocolService {
             errorLog: challenge.reason,
           },
         });
-      } catch (err: any) {
-        console.warn(`Could not update automationJob ${jobData.jobId}: ${err.message}`);
+      } catch (err) {
+        console.warn(`Could not update automationJob ${jobData.jobId}: ${err instanceof Error ? err.message : 'Unknown error'}`);
       }
     }
 
@@ -97,8 +97,8 @@ export class HandoffProtocolService {
           },
         });
         notificationId = notification.id;
-      } catch (err: any) {
-        console.warn(`Could not create notification for user ${jobData.userId}: ${err.message}`);
+      } catch (err) {
+        console.warn(`Could not create notification for user ${jobData.userId}: ${err instanceof Error ? err.message : 'Unknown error'}`);
       }
     }
 

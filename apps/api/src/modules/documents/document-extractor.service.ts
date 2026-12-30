@@ -55,12 +55,12 @@ export class DocumentExtractorService {
         text: this.cleanText(raw),
         metadata: { mimeType, fallback: true },
       };
-    } catch (err: any) {
+    } catch (err) {
       if (err instanceof DocumentExtractionError) {
         throw err;
       }
       throw new DocumentExtractionError(
-        `Failed to parse document: ${err.message || 'Corrupted or unsupported format'}`,
+        `Failed to parse document: ${err instanceof Error && err.message || 'Corrupted or unsupported format'}`,
         err
       );
     }
@@ -78,9 +78,9 @@ export class DocumentExtractorService {
         pageCount: textResult.total || 1,
         metadata: infoResult ? { info: infoResult } : undefined,
       };
-    } catch (err: any) {
+    } catch (err) {
       throw new DocumentExtractionError(
-        `PDF extraction failed: ${err.message || 'Invalid or password-protected PDF'}`,
+        `PDF extraction failed: ${err instanceof Error && err.message || 'Invalid or password-protected PDF'}`,
         err
       );
     }
@@ -96,9 +96,9 @@ export class DocumentExtractorService {
           messages: result.messages,
         },
       };
-    } catch (err: any) {
+    } catch (err) {
       throw new DocumentExtractionError(
-        `DOCX extraction failed: ${err.message || 'Invalid or corrupted DOCX archive'}`,
+        `DOCX extraction failed: ${err instanceof Error && err.message || 'Invalid or corrupted DOCX archive'}`,
         err
       );
     }

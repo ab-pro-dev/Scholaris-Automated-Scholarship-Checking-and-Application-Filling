@@ -1,3 +1,4 @@
+import type { AutomationJob, BrowserSession, Application, Notification } from '@scholaris/database';
 import { fixturePage } from './fixture-page.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import { BrowserPool } from '../src/browser/browser-pool.js';
@@ -17,38 +18,38 @@ describe('Interactive User Login & CAPTCHA Handoff Protocol (TASK-023)', () => {
   const handoffService = new HandoffProtocolService();
 
   // In-memory mock database tables
-  const browserSessionsTable = new Map<string, any>();
-  const automationJobsTable = new Map<string, any>();
-  const notificationsTable: any[] = [];
+  const browserSessionsTable = new Map<string, Partial<BrowserSession>>();
+  const automationJobsTable = new Map<string, Partial<AutomationJob>>();
+  const notificationsTable: Partial<Notification>[] = [];
 
   const mockPrisma = {
     browserSession: {
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<BrowserSession> }) => {
         const id = 'sess-' + Math.random().toString(36).substring(7);
         const record = { id, ...data, createdAt: new Date() };
         browserSessionsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<BrowserSession> }) => {
         const existing = browserSessionsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
         browserSessionsTable.set(where.id, updated);
         return updated;
       },
-      findUnique: async ({ where }: any) => {
+      findUnique: async ({ where }: { where: { id: string } }) => {
         return browserSessionsTable.get(where.id) || null;
       },
     },
     application: {
       findUnique: async () => ({ scholarship: { websiteUrl: 'https://93.184.216.34/fixture', verificationStatus: 'VERIFIED' } }),
       updateMany: async () => ({ count: 1 }),
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<Application> }) => {
         return { id: where.id, status: data.status };
       },
     },
     automationJob: {
       updateMany: async () => ({ count: 1 }),
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<AutomationJob> }) => {
         const existing = automationJobsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
         automationJobsTable.set(where.id, updated);
@@ -56,7 +57,7 @@ describe('Interactive User Login & CAPTCHA Handoff Protocol (TASK-023)', () => {
       },
     },
     notification: {
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<Notification> }) => {
         const record = {
           id: 'notif-' + Math.random().toString(36).substring(7),
           ...data,
@@ -71,9 +72,7 @@ describe('Interactive User Login & CAPTCHA Handoff Protocol (TASK-023)', () => {
 
   afterAll(async () => {
     await browserPool.close();
-    try {
-      await fs.rm(testScreenshotsDir, { recursive: true, force: true });
-    } catch {}
+    await fs.rm(testScreenshotsDir, { recursive: true, force: true });
   });
 
   it('detects Google reCAPTCHA and identifies human verification challenge', async () => {

@@ -1,26 +1,28 @@
+import { required } from './support/records.js';
+import type * as DB from '@scholaris/database';
+import type * as Fixture from './support/records.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { buildApp } from '../src/app.js';
 import { PrismaClient } from '@scholaris/database';
-import { EssayDrafterService } from '../src/modules/applications/essay-drafter.service.js';
 import { AIAuditService } from '../src/modules/ai/ai-audit.service.js';
 
 describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database
-  const scholarshipsTable = new Map<string, any>();
-  const applicationsTable = new Map<string, any>();
-  const applicationFieldsTable = new Map<string, any>();
-  const fieldMappingsTable = new Map<string, any>();
-  const missingInfoTable = new Map<string, any>();
-  const userProfilesTable = new Map<string, any>();
-  const educationRecordsTable = new Map<string, any>();
-  const documentsTable = new Map<string, any>();
-  const experiencesTable = new Map<string, any>();
-  const achievementsTable = new Map<string, any>();
-  const languageSkillsTable = new Map<string, any>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const applicationsTable = new Map<string, Fixture.Application>();
+  const applicationFieldsTable = new Map<string, Partial<DB.ApplicationField>>();
+  const fieldMappingsTable = new Map<string, Partial<DB.FieldMapping>>();
+  const missingInfoTable = new Map<string, Partial<DB.MissingInformation>>();
+  const userProfilesTable = new Map<string, Partial<DB.UserProfile>>();
+  const educationRecordsTable = new Map<string, Partial<DB.EducationRecord>>();
+  const documentsTable = new Map<string, Partial<DB.Document>>();
+  const experiencesTable = new Map<string, Partial<DB.Experience>>();
+  const achievementsTable = new Map<string, Partial<DB.Achievement>>();
+  const languageSkillsTable = new Map<string, Partial<DB.LanguageSkill>>();
 
   const studentUserId = randomUUID();
   const otherUserId = randomUUID();
@@ -29,17 +31,17 @@ describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
 
   const mockPrisma = {
     scholarship: {
-      findUnique: async ({ where }: any) => {
+      findUnique: async ({ where }: { where: { id: string } }) => {
         return scholarshipsTable.get(where.id) || null;
       },
     },
     application: {
-      findUnique: async ({ where, include }: any) => {
+      findUnique: async ({ where, include }: { where: { id: string }; include?: DB.Prisma.ApplicationInclude }) => {
         const appRecord = applicationsTable.get(where.id);
         if (!appRecord) return null;
-        const res: any = { ...appRecord };
+        const res: Fixture.Application = { ...appRecord };
         if (include?.scholarship) {
-          res.scholarship = scholarshipsTable.get(appRecord.scholarshipId) || null;
+          res.scholarship = scholarshipsTable.get(required(appRecord.scholarshipId)) || null;
         }
         if (include?.fields) {
           res.fields = Array.from(applicationFieldsTable.values()).filter(
@@ -58,7 +60,7 @@ describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
         }
         return res;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Application> }) => {
         const existing = applicationsTable.get(where.id) || {};
         const updated = { ...existing, ...data, updatedAt: new Date() };
         applicationsTable.set(where.id, updated);
@@ -66,50 +68,50 @@ describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
       },
     },
     userProfile: {
-      findUnique: async ({ where }: any) => {
+      findUnique: async ({ where }: { where: { userId: string } }) => {
         return userProfilesTable.get(where.userId) || null;
       },
     },
     educationRecord: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: { userId: string } }) => {
         return Array.from(educationRecordsTable.values()).filter((e) => e.userId === where.userId);
       },
     },
     experience: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: { userId: string } }) => {
         return Array.from(experiencesTable.values()).filter((e) => e.userId === where.userId);
       },
     },
     achievement: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: { userId: string } }) => {
         return Array.from(achievementsTable.values()).filter((a) => a.userId === where.userId);
       },
     },
     languageSkill: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: { userId: string } }) => {
         return Array.from(languageSkillsTable.values()).filter((l) => l.userId === where.userId);
       },
     },
     document: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: { userId: string } }) => {
         return Array.from(documentsTable.values()).filter((d) => d.userId === where.userId);
       },
     },
     fieldMapping: {
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: { applicationId: string; fieldId: string } }) => {
         return (
           Array.from(fieldMappingsTable.values()).find(
             (m) => m.applicationId === where.applicationId && m.fieldId === where.fieldId
           ) || null
         );
       },
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<DB.FieldMapping> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         fieldMappingsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.FieldMapping> }) => {
         const existing = fieldMappingsTable.get(where.id) || {};
         const updated = { ...existing, ...data, updatedAt: new Date() };
         fieldMappingsTable.set(where.id, updated);
@@ -117,28 +119,28 @@ describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
       },
     },
     missingInformation: {
-      findUnique: async ({ where }: any) => {
+      findUnique: async ({ where }: { where: { id: string } }) => {
         return missingInfoTable.get(where.id) || null;
       },
-      findMany: async ({ where, include }: any) => {
+      findMany: async ({ where, include }: { where: { applicationId: string }; include?: DB.Prisma.MissingInformationInclude }) => {
         let items = Array.from(missingInfoTable.values()).filter(
           (mi) => mi.applicationId === where.applicationId
         );
         if (include?.field) {
           items = items.map((mi) => ({
             ...mi,
-            field: applicationFieldsTable.get(mi.fieldId) || null,
+            field: mi.fieldId ? applicationFieldsTable.get(mi.fieldId) ?? null : null,
           }));
         }
         return items;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.MissingInformation> }) => {
         const existing = missingInfoTable.get(where.id) || {};
         const updated = { ...existing, ...data, updatedAt: new Date() };
         missingInfoTable.set(where.id, updated);
         return updated;
       },
-      count: async ({ where }: any) => {
+      count: async ({ where }: { where: { applicationId: string; isResolved: boolean } }) => {
         return Array.from(missingInfoTable.values()).filter(
           (mi) =>
             mi.applicationId === where.applicationId &&
@@ -146,7 +148,7 @@ describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
         ).length;
       },
     },
-    $transaction: async (fn: any) => {
+    $transaction: async <T>(fn: (tx: DB.PrismaClient) => Promise<T>) => {
       return fn(mockPrisma);
     },
     $disconnect: async () => {},
@@ -154,7 +156,7 @@ describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
 
   // Mock AI Audit Service
   const mockAiAuditService = {
-    executeStructuredWithAudit: async ({ prompt }: any) => {
+    executeStructuredWithAudit: async () => {
       return {
         data: {
           essayDraft:
@@ -177,7 +179,7 @@ describe('Missing Information & AI Essay Drafting Assistant (TASK-025)', () => {
   beforeAll(async () => {
     app = await buildApp();
     app.prisma = mockPrisma;
-    (app as any).aiAuditService = mockAiAuditService;
+    app.aiAuditService = mockAiAuditService;
     await app.ready();
 
     studentToken = app.jwt.sign({ sub: studentUserId, email: 'student@example.com', role: 'STUDENT' });

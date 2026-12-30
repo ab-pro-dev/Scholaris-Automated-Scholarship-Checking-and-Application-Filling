@@ -40,7 +40,7 @@ export class ApplicationController {
     if (this.customMatcherService) return this.customMatcherService;
     const prisma = request.server.prisma;
     const aiAuditService =
-      (request.server as any).aiAuditService ||
+      request.server.aiAuditService ||
       new AIAuditService(prisma, aiService);
     return new FieldMatcherService(prisma, aiAuditService);
   }
@@ -49,7 +49,7 @@ export class ApplicationController {
     if (this.customEssayService) return this.customEssayService;
     const prisma = request.server.prisma;
     const aiAuditService =
-      (request.server as any).aiAuditService ||
+      request.server.aiAuditService ||
       new AIAuditService(prisma, aiService);
     return new EssayDrafterService(prisma, aiAuditService);
   }

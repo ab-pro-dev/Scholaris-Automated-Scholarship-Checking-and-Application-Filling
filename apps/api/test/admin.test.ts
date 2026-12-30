@@ -1,3 +1,5 @@
+import type * as DB from '@scholaris/database';
+import type * as Fixture from './support/records.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -6,10 +8,12 @@ import { buildApp } from '../src/app.js';
 describe('Administrative Monitoring & System Metrics (TASK-030)', () => {
   let app: FastifyInstance;
 
-  const jobsList: any[] = [];
-  const aiRequestsList: any[] = [];
-  const auditLogsList: any[] = [];
-  const sessionsList: any[] = [];
+  const jobsList: Partial<DB.AutomationJob>[] = [];
+  const aiRequestsList: Partial<DB.AIRequest>[] = [];
+  const auditLogsList: (Partial<DB.AuditLog> & {
+    action: string; entityType: string; user: { email: string };
+  })[] = [];
+  const sessionsList: Pick<DB.BrowserSession, 'id' | 'sessionStatus'>[] = [];
 
   const adminUserId = randomUUID();
   const studentUserId = randomUUID();
@@ -22,9 +26,10 @@ describe('Administrative Monitoring & System Metrics (TASK-030)', () => {
       findMany: async () => jobsList,
     },
     browserSession: {
-      count: async ({ where }: any) => {
-        if (where.sessionStatus?.in) {
-          return sessionsList.filter((s) => where.sessionStatus.in.includes(s.sessionStatus)).length;
+      count: async ({ where }: { where: { sessionStatus: DB.BrowserSessionStatus | { in: DB.BrowserSessionStatus[] } } }) => {
+        const status = where.sessionStatus;
+        if (typeof status === 'object') {
+          return sessionsList.filter((s) => status.in.includes(s.sessionStatus)).length;
         }
         return sessionsList.filter((s) => s.sessionStatus === where.sessionStatus).length;
       },
@@ -36,10 +41,10 @@ describe('Administrative Monitoring & System Metrics (TASK-030)', () => {
       count: async () => 12,
     },
     application: {
-      count: async ({ where }: any = {}) => (where?.status === 'SUBMITTED' ? 4 : 18),
+      count: async ({ where }: { where?: { status?: string } } = {}) => (where?.status === 'SUBMITTED' ? 4 : 18),
     },
     auditLog: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: Fixture.LogFilter }) => {
         return auditLogsList.filter((log) => {
           if (where.userId && log.userId !== where.userId) return false;
           if (where.action?.contains && !log.action.toLowerCase().includes(where.action.contains.toLowerCase())) {
@@ -54,7 +59,7 @@ describe('Administrative Monitoring & System Metrics (TASK-030)', () => {
           return true;
         });
       },
-      count: async ({ where }: any) => {
+      count: async ({ where }: { where: Fixture.LogFilter }) => {
         return auditLogsList.filter((log) => {
           if (where.userId && log.userId !== where.userId) return false;
           if (where.action?.contains && !log.action.toLowerCase().includes(where.action.contains.toLowerCase())) {
@@ -74,7 +79,7 @@ describe('Administrative Monitoring & System Metrics (TASK-030)', () => {
 
   beforeAll(async () => {
     app = await buildApp();
-    app.prisma = mockPrisma as any;
+    app.prisma = mockPrisma as unknown as DB.PrismaClient;
     await app.ready();
 
     adminToken = app.jwt.sign({ sub: adminUserId, email: 'admin@scholaris.test', role: 'ADMIN' });

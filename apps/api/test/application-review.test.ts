@@ -1,49 +1,50 @@
+import { required } from './support/records.js';
+import type * as DB from '@scholaris/database';
+import type * as Fixture from './support/records.js';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
 import { buildApp } from '../src/app.js';
-import { PrismaClient } from '@scholaris/database';
 
 describe('Pre-Submission Application Review Interface (TASK-027)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database tables
-  const scholarshipsTable = new Map<string, any>();
-  const applicationsTable = new Map<string, any>();
-  const applicationFieldsTable = new Map<string, any>();
-  const fieldMappingsTable = new Map<string, any>();
-  const missingInfoTable = new Map<string, any>();
-  const applicationDocumentsTable = new Map<string, any>();
-  const documentsTable = new Map<string, any>();
-  const browserSessionsTable = new Map<string, any>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const applicationsTable = new Map<string, Fixture.Application>();
+  const applicationFieldsTable = new Map<string, Partial<DB.ApplicationField>>();
+  const fieldMappingsTable = new Map<string, Partial<DB.FieldMapping>>();
+  const missingInfoTable = new Map<string, Partial<DB.MissingInformation>>();
+  const applicationDocumentsTable = new Map<string, Partial<DB.ApplicationDocument>>();
+  const documentsTable = new Map<string, Partial<DB.Document>>();
+  const browserSessionsTable = new Map<string, Partial<DB.BrowserSession>>();
 
   const studentUserId = randomUUID();
   const otherUserId = randomUUID();
   let studentToken = '';
-  let otherToken = '';
 
   const mockPrisma = {
     $disconnect: async () => {},
     scholarship: {
-      findUnique: async ({ where }: any) => scholarshipsTable.get(where.id) || null,
+      findUnique: async ({ where }: { where: { id: string } }) => scholarshipsTable.get(where.id) || null,
     },
     applicationField: {
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: { applicationId: string; id: string } }) => {
         return (
           Array.from(applicationFieldsTable.values()).find(
             (f) => f.id === where.id && f.applicationId === where.applicationId
           ) || null
         );
       },
-      findUnique: async ({ where }: any) => applicationFieldsTable.get(where.id) || null,
+      findUnique: async ({ where }: { where: { id: string } }) => applicationFieldsTable.get(where.id) || null,
     },
     application: {
-      findUnique: async ({ where, include }: any) => {
+      findUnique: async ({ where, include }: { where: { id: string }; include?: DB.Prisma.ApplicationInclude }) => {
         const appRecord = applicationsTable.get(where.id);
         if (!appRecord) return null;
-        const res: any = { ...appRecord };
+        const res: Fixture.Application = { ...appRecord };
         if (include?.scholarship) {
-          res.scholarship = scholarshipsTable.get(appRecord.scholarshipId) || null;
+          res.scholarship = scholarshipsTable.get(required(appRecord.scholarshipId)) || null;
         }
         if (include?.fields) {
           res.fields = Array.from(applicationFieldsTable.values()).filter(
@@ -55,7 +56,7 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
             .filter((m) => m.applicationId === appRecord.id)
             .map((m) => ({
               ...m,
-              field: applicationFieldsTable.get(m.fieldId) || null,
+              field: applicationFieldsTable.get(required(m.fieldId)) || null,
             }));
         }
         if (include?.missingInformation) {
@@ -63,7 +64,7 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
             .filter((mi) => mi.applicationId === appRecord.id)
             .map((mi) => ({
               ...mi,
-              field: mi.fieldId ? applicationFieldsTable.get(mi.fieldId) : null,
+              field: mi.fieldId ? applicationFieldsTable.get(required(mi.fieldId)) : null,
             }));
         }
         if (include?.applicationDocuments) {
@@ -71,17 +72,17 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
             .filter((ad) => ad.applicationId === appRecord.id)
             .map((ad) => ({
               ...ad,
-              document: documentsTable.get(ad.documentId) || null,
+              document: documentsTable.get(required(ad.documentId)) || null,
             }));
         }
         if (include?.browserSessions) {
           res.browserSessions = Array.from(browserSessionsTable.values())
             .filter((bs) => bs.applicationId === appRecord.id)
-            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+            .sort((a, b) => required(b.createdAt).getTime() - required(a.createdAt).getTime());
         }
         return res;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Application> }) => {
         const existing = applicationsTable.get(where.id);
         if (!existing) throw new Error('Not found');
         const updated = { ...existing, ...data };
@@ -90,21 +91,21 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
       },
     },
     fieldMapping: {
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: { applicationId: string; fieldId: string } }) => {
         return (
           Array.from(fieldMappingsTable.values()).find(
             (m) => m.applicationId === where.applicationId && m.fieldId === where.fieldId
           ) || null
         );
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.FieldMapping> }) => {
         const existing = fieldMappingsTable.get(where.id);
         if (!existing) throw new Error('Not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
         fieldMappingsTable.set(where.id, updated);
         return updated;
       },
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<DB.FieldMapping> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         fieldMappingsTable.set(id, record);
@@ -112,7 +113,7 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
       },
     },
     missingInformation: {
-      updateMany: async ({ where, data }: any) => {
+      updateMany: async ({ where, data }: { where: { applicationId: string; fieldId: string }; data: Partial<DB.MissingInformation> }) => {
         let count = 0;
         for (const [id, item] of missingInfoTable.entries()) {
           if (
@@ -125,13 +126,13 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
         }
         return { count };
       },
-      count: async ({ where }: any) => {
+      count: async ({ where }: { where: { applicationId: string; isResolved: boolean } }) => {
         return Array.from(missingInfoTable.values()).filter(
           (m) => m.applicationId === where.applicationId && m.isResolved === where.isResolved
         ).length;
       },
-      findUnique: async ({ where }: any) => missingInfoTable.get(where.id) || null,
-      update: async ({ where, data }: any) => {
+      findUnique: async ({ where }: { where: { id: string } }) => missingInfoTable.get(where.id) || null,
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.MissingInformation> }) => {
         const existing = missingInfoTable.get(where.id);
         if (!existing) throw new Error('Not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -143,11 +144,10 @@ describe('Pre-Submission Application Review Interface (TASK-027)', () => {
 
   beforeAll(async () => {
     app = await buildApp();
-    app.prisma = mockPrisma as any;
+    app.prisma = mockPrisma as unknown as DB.PrismaClient;
     await app.ready();
 
     studentToken = app.jwt.sign({ sub: studentUserId, email: 'student@scholaris.test', role: 'STUDENT' });
-    otherToken = app.jwt.sign({ sub: otherUserId, email: 'other@scholaris.test', role: 'STUDENT' });
   });
 
   afterAll(async () => {

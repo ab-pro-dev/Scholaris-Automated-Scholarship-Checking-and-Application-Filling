@@ -134,8 +134,8 @@ export class ScholarshipFetcherService {
           statusCode: response.status,
           contentLengthBytes: bodyBuffer.length,
         };
-      } catch (err: any) {
-        if (err.name === 'AbortError') {
+      } catch (err) {
+        if (err instanceof Error && err.name === 'AbortError') {
           throw new AppError(
             `Request to '${currentUrl}' timed out after ${this.timeoutMs / 1000} seconds`,
             504,
@@ -145,7 +145,7 @@ export class ScholarshipFetcherService {
         if (err instanceof AppError || err instanceof SSRFProtectionError) {
           throw err;
         }
-        throw new AppError(`Failed to fetch scholarship content: ${err.message}`, 502);
+        throw new AppError(`Failed to fetch scholarship content: ${err instanceof Error ? err.message : 'Unknown error'}`, 502);
       } finally {
         // Keep the deadline active while reading the response body, too.
         clearTimeout(timer);

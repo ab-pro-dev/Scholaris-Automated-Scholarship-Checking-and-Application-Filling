@@ -1,4 +1,4 @@
-import { PrismaClient, AIProviderType, AITaskType, AIRequestStatus } from '@scholaris/database';
+import { type Prisma, PrismaClient, AIProviderType, AITaskType, AIRequestStatus } from '@scholaris/database';
 import { AIService, AIExecutionOptions, AIExecutionResult, AIProviderError, AISchemaValidationError } from '@scholaris/ai';
 import { calculateAICost } from './pricing.js';
 import { AIRateLimiter, AIRateLimitError, sharedAILimiter } from './ai-rate-limiter.js';
@@ -205,7 +205,7 @@ export class AIAuditService {
     const limit = Math.min(100, Math.max(1, query.limit || 20));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.AIRequestWhereInput = {};
     if (query.userId) where.userId = query.userId;
     if (query.provider) where.provider = query.provider;
     if (query.taskType) where.taskType = query.taskType;

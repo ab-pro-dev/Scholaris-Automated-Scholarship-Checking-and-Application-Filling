@@ -1,6 +1,6 @@
 'use client';
 
-import { Suspense, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { ArrowRight, ChevronRight, Link2, Plus, RefreshCw, Search } from 'lucide-react';
 import { analyzeScholarship, listScholarships, pageSize } from '@/lib/scholarships-client';
@@ -36,7 +36,7 @@ function ScholarshipsWorkspace() {
     }
   }, [initialUrl]);
 
-  async function load(term: string, number = 1, append = false) {
+  const load = useCallback(async (term: string, { number = 1, append = false, resetSelection = false } = {}) => {
     setLoading(true);
     setListError('');
     setNotice('');
@@ -48,7 +48,7 @@ function ScholarshipsWorkspace() {
         return [...prev, ...batch.filter(item => !known.has(item.id))];
       });
       if (!append) setRevision(n => n + 1);
-      if (number === 1 && term !== query) setSelected('');
+      if (resetSelection) setSelected('');
       setMore(batch.length === pageSize);
       setPage(number);
       setQuery(term);
@@ -57,9 +57,9 @@ function ScholarshipsWorkspace() {
     } finally {
       setLoading(false);
     }
-  }
+  }, []);
 
-  useEffect(() => { void load(''); }, []);
+  useEffect(() => { void load(''); }, [load]);
 
   function select(id: string, message = '') {
     setNotice(message);
@@ -136,7 +136,7 @@ function ScholarshipsWorkspace() {
       <div className="mt-8 grid gap-7 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.85fr)] lg:gap-10">
         <section aria-label="Scholarship catalog" className="min-w-0">
           <div className="flex items-center gap-2">
-            <form role="search" className="sch-field flex-1 min-w-0" onSubmit={e => { e.preventDefault(); if (!disabled) void load(search.trim()); }}>
+            <form role="search" className="sch-field flex-1 min-w-0" onSubmit={e => { e.preventDefault(); if (!disabled) void load(search.trim(), { resetSelection: search.trim() !== query }); }}>
               <input type="search" aria-label="Search scholarships" placeholder="Title, provider or site" value={search} onChange={e => setSearch(e.target.value)} />
               <button type="submit" aria-label="Search catalog" className="size-11 grid place-items-center shrink-0" disabled={disabled}><Search size={19} /></button>
             </form>
@@ -144,7 +144,7 @@ function ScholarshipsWorkspace() {
               <RefreshCw size={17} className={loading ? 'animate-spin' : ''} />
             </button>
           </div>
-          {query && <button className="orbit-link !mt-1 text-sm" disabled={disabled} onClick={() => { setSearch(''); void load(''); }}>Clear search</button>}
+          {query && <button className="orbit-link !mt-1 text-sm" disabled={disabled} onClick={() => { setSearch(''); void load('', { resetSelection: true }); }}>Clear search</button>}
           {listError && <p role="alert" className="py-4 text-red-800 dark:text-red-300">{listError}</p>}
           {loading && <p role="status" className="py-4">Loading scholarships…</p>}
           {items.length > 0 && (
@@ -160,7 +160,7 @@ function ScholarshipsWorkspace() {
                   <ChevronRight aria-hidden="true" size={18} className="shrink-0" />
                 </button>
               ))}
-              {more && <button className="orbit-link shrink-0 snap-start" disabled={disabled} onClick={() => load(query, page + 1, true)}>Load more scholarships</button>}
+              {more && <button className="orbit-link shrink-0 snap-start" disabled={disabled} onClick={() => load(query, { number: page + 1, append: true })}>Load more scholarships</button>}
             </div>
           )}
         </section>

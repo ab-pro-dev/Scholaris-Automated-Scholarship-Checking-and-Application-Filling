@@ -64,6 +64,9 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
+      - name: Lint workspace sources and tests
+        run: pnpm lint
+
       - name: Generate and validate Prisma client
         env:
           DATABASE_URL: postgresql://ci:ci@localhost:5432/scholaris

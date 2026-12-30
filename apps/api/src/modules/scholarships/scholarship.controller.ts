@@ -35,7 +35,7 @@ export class ScholarshipController {
     }
     const prisma = request.server.prisma;
     const fetcher =
-      (request.server as any).scholarshipFetcherService ||
+      request.server.scholarshipFetcherService ||
       new ScholarshipFetcherService();
     return new ScholarshipService(prisma, fetcher);
   }
@@ -46,10 +46,10 @@ export class ScholarshipController {
     }
     const prisma = request.server.prisma;
     const aiAuditService =
-      (request.server as any).aiAuditService ||
+      request.server.aiAuditService ||
       new AIAuditService(prisma, aiService);
     const fetcher =
-      (request.server as any).scholarshipFetcherService ||
+      request.server.scholarshipFetcherService ||
       new ScholarshipFetcherService();
     return new ScholarshipVerificationService(prisma, aiAuditService, fetcher);
   }
@@ -60,10 +60,10 @@ export class ScholarshipController {
     }
     const prisma = request.server.prisma;
     const aiAuditService =
-      (request.server as any).aiAuditService ||
+      request.server.aiAuditService ||
       new AIAuditService(prisma, aiService);
     const fetcher =
-      (request.server as any).scholarshipFetcherService ||
+      request.server.scholarshipFetcherService ||
       new ScholarshipFetcherService();
     return new ScholarshipRequirementsService(prisma, aiAuditService, fetcher);
   }
@@ -86,7 +86,7 @@ export class ScholarshipController {
     const rawBody = request.body as { turnstileToken?: string } | undefined;
     await verifyTurnstileToken(rawBody?.turnstileToken, request.ip);
     const fetcher =
-      (request.server as any).scholarshipFetcherService || new ScholarshipFetcherService();
+      request.server.scholarshipFetcherService || new ScholarshipFetcherService();
     const data = await checkPublicScholarshipUrl(url, fetcher, hasAIProvider ? aiService : undefined);
 
     return reply.status(200).send({

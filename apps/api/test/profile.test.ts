@@ -1,3 +1,4 @@
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -8,12 +9,12 @@ describe('Student Profile Module (/api/v1/profile)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database for profiles and related sub-entities
-  const usersTable = new Map<string, any>();
-  const profilesTable = new Map<string, any>();
-  const educationTable = new Map<string, any>();
-  const languagesTable = new Map<string, any>();
-  const achievementsTable = new Map<string, any>();
-  const experiencesTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const profilesTable = new Map<string, Partial<DB.UserProfile>>();
+  const educationTable = new Map<string, Partial<DB.EducationRecord>>();
+  const languagesTable = new Map<string, Partial<DB.LanguageSkill>>();
+  const achievementsTable = new Map<string, Partial<DB.Achievement>>();
+  const experiencesTable = new Map<string, Partial<DB.Experience>>();
 
   const mockPrisma = {
     user: {
@@ -32,7 +33,7 @@ describe('Student Profile Module (/api/v1/profile)', () => {
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = {
           id,
@@ -45,7 +46,7 @@ describe('Student Profile Module (/api/v1/profile)', () => {
       },
     },
     userProfile: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = randomUUID();
         const profile = {
           id,
@@ -62,7 +63,7 @@ describe('Student Profile Module (/api/v1/profile)', () => {
         }
         return null;
       },
-      update: async ({ where, data }: { where: { userId?: string }; data: any }) => {
+      update: async ({ where, data }: { where: { userId?: string }; data: Partial<DB.UserProfile> }) => {
         const existing = profilesTable.get(where.userId!);
         if (!existing) throw new Error('Not found');
         const updated = {
@@ -83,13 +84,13 @@ describe('Student Profile Module (/api/v1/profile)', () => {
         if (item && item.userId === where.userId) return item;
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.EducationRecord> }) => {
         const id = randomUUID();
         const record = { id, ...data };
         educationTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.EducationRecord> }) => {
         const existing = educationTable.get(where.id);
         const updated = { ...existing, ...data };
         educationTable.set(where.id, updated);
@@ -110,13 +111,13 @@ describe('Student Profile Module (/api/v1/profile)', () => {
         if (item && item.userId === where.userId) return item;
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.LanguageSkill> }) => {
         const id = randomUUID();
         const record = { id, ...data };
         languagesTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.LanguageSkill> }) => {
         const existing = languagesTable.get(where.id);
         const updated = { ...existing, ...data };
         languagesTable.set(where.id, updated);
@@ -137,13 +138,13 @@ describe('Student Profile Module (/api/v1/profile)', () => {
         if (item && item.userId === where.userId) return item;
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.Achievement> }) => {
         const id = randomUUID();
         const record = { id, ...data };
         achievementsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Achievement> }) => {
         const existing = achievementsTable.get(where.id);
         const updated = { ...existing, ...data };
         achievementsTable.set(where.id, updated);
@@ -164,13 +165,13 @@ describe('Student Profile Module (/api/v1/profile)', () => {
         if (item && item.userId === where.userId) return item;
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.Experience> }) => {
         const id = randomUUID();
         const record = { id, ...data };
         experiencesTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Experience> }) => {
         const existing = experiencesTable.get(where.id);
         const updated = { ...existing, ...data };
         experiencesTable.set(where.id, updated);
@@ -182,7 +183,7 @@ describe('Student Profile Module (/api/v1/profile)', () => {
         return existing;
       },
     },
-    $transaction: async (callback: any) => {
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => {
       return callback(mockPrisma);
     },
     $disconnect: async () => {},

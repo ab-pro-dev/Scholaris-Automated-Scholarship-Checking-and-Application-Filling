@@ -1,3 +1,5 @@
+import type { S3Service } from '../src/modules/documents/s3.service.js';
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -8,9 +10,9 @@ describe('Document Vault & S3 Upload Service (/api/v1/documents)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database for users, profiles, and documents
-  const usersTable = new Map<string, any>();
-  const profilesTable = new Map<string, any>();
-  const documentsTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const profilesTable = new Map<string, Partial<DB.UserProfile>>();
+  const documentsTable = new Map<string, Partial<DB.Document>>();
 
   // Mock S3 Service tracking uploaded and deleted files
   const mockS3Storage = new Set<string>();
@@ -48,7 +50,7 @@ describe('Document Vault & S3 Upload Service (/api/v1/documents)', () => {
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = {
           id,
@@ -61,7 +63,7 @@ describe('Document Vault & S3 Upload Service (/api/v1/documents)', () => {
       },
     },
     userProfile: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = randomUUID();
         const profile = {
           id,
@@ -74,7 +76,7 @@ describe('Document Vault & S3 Upload Service (/api/v1/documents)', () => {
       },
     },
     document: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.Document> }) => {
         const id = randomUUID();
         const doc = {
           id,
@@ -103,7 +105,7 @@ describe('Document Vault & S3 Upload Service (/api/v1/documents)', () => {
         return doc;
       },
     },
-    $transaction: async (callback: any) => {
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => {
       return callback(mockPrisma);
     },
     $disconnect: async () => {},
@@ -112,12 +114,11 @@ describe('Document Vault & S3 Upload Service (/api/v1/documents)', () => {
   let tokenUserA: string;
   let userIdA: string;
   let tokenUserB: string;
-  let userIdB: string;
 
   beforeAll(async () => {
     app = await buildApp();
     app.prisma = mockPrisma;
-    (app as any).s3Service = mockS3Service;
+    app.s3Service = mockS3Service as unknown as S3Service;
     await app.ready();
 
     // Register User A
@@ -148,7 +149,6 @@ describe('Document Vault & S3 Upload Service (/api/v1/documents)', () => {
     });
     const bodyB = JSON.parse(resB.body);
     tokenUserB = bodyB.data.tokens.accessToken;
-    userIdB = bodyB.data.user.id;
   });
 
   afterAll(async () => {

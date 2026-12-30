@@ -1,4 +1,4 @@
-import { PrismaClient } from '@scholaris/database';
+import type { PrismaClient, UserProfile, EducationRecord, LanguageSkill, Achievement, Experience } from '@scholaris/database';
 import {
   UserProfileDTO,
   EducationRecordDTO,
@@ -386,7 +386,7 @@ export class ProfileService {
   // Private DTO Mappers
   // ==========================================
 
-  private mapProfileToDTO(profile: any): UserProfileDTO {
+  private mapProfileToDTO(profile: UserProfile): UserProfileDTO {
     return {
       id: profile.id,
       userId: profile.userId,
@@ -410,7 +410,7 @@ export class ProfileService {
     };
   }
 
-  private mapEducationToDTO(record: any): EducationRecordDTO {
+  private mapEducationToDTO(record: EducationRecord): EducationRecordDTO {
     return {
       id: record.id,
       userId: record.userId,
@@ -428,7 +428,7 @@ export class ProfileService {
     };
   }
 
-  private mapLanguageToDTO(record: any): LanguageSkillDTO {
+  private mapLanguageToDTO(record: LanguageSkill): LanguageSkillDTO {
     return {
       id: record.id,
       userId: record.userId,
@@ -441,7 +441,7 @@ export class ProfileService {
     };
   }
 
-  private mapAchievementToDTO(record: any): AchievementDTO {
+  private mapAchievementToDTO(record: Achievement): AchievementDTO {
     return {
       id: record.id,
       userId: record.userId,
@@ -452,7 +452,7 @@ export class ProfileService {
     };
   }
 
-  private mapExperienceToDTO(record: any): ExperienceDTO {
+  private mapExperienceToDTO(record: Experience): ExperienceDTO {
     return {
       id: record.id,
       userId: record.userId,

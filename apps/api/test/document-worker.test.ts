@@ -1,3 +1,5 @@
+import { required } from './support/records.js';
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -54,12 +56,12 @@ describe('Document Text & Metadata Extraction Worker', () => {
   // Worker Pipeline Tests: processDocumentExtraction
   // ==========================================
 
-  const documentsTable = new Map<string, any>();
+  const documentsTable = new Map<string, Partial<DB.Document>>();
   const mockS3Storage = new Map<string, Buffer>();
 
   const mockPrisma = {
     document: {
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Document> }) => {
         const existing = documentsTable.get(where.id);
         if (!existing) throw new Error('Document not found in test table');
         const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -118,7 +120,7 @@ describe('Document Text & Metadata Extraction Worker', () => {
     expect(result.success).toBe(true);
     expect(result.textLength).toBeGreaterThan(0);
 
-    const saved = documentsTable.get(docId);
+    const saved = required(documentsTable.get(docId));
     expect(saved.ocrStatus).toBe('COMPLETED');
     expect(saved.extractedText).toContain('Scholaris Academic Verification');
   });
@@ -156,7 +158,7 @@ describe('Document Text & Metadata Extraction Worker', () => {
     expect(result.success).toBe(false);
     expect(result.error).toBeDefined();
 
-    const saved = documentsTable.get(corruptDocId);
+    const saved = required(documentsTable.get(corruptDocId));
     expect(saved.ocrStatus).toBe('FAILED');
     expect(saved.extractedText).toBeNull();
   });
@@ -171,18 +173,18 @@ describe('Document Text & Metadata Extraction Worker', () => {
   let docIdUserA: string;
 
   beforeAll(async () => {
-    const usersTable = new Map<string, any>();
+    const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
     const fullMockPrisma = {
       ...mockPrisma,
       user: {
-        findUnique: async ({ where }: any) => {
+        findUnique: async ({ where }: { where: { email: string; id: string } }) => {
           if (where.email) {
             return Array.from(usersTable.values()).find((u) => u.email === where.email) || null;
           }
           if (where.id) return usersTable.get(where.id) || null;
           return null;
         },
-        create: async ({ data }: any) => {
+        create: async ({ data }: { data: Partial<DB.User> }) => {
           const id = randomUUID();
           const user = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
           usersTable.set(id, user);
@@ -190,7 +192,7 @@ describe('Document Text & Metadata Extraction Worker', () => {
         },
       },
       userProfile: {
-        create: async ({ data }: any) => ({
+        create: async ({ data }: { data: Partial<DB.UserProfile> }) => ({
           id: randomUUID(),
           ...data,
           createdAt: new Date(),
@@ -199,25 +201,25 @@ describe('Document Text & Metadata Extraction Worker', () => {
       },
       document: {
         ...mockPrisma.document,
-        findFirst: async ({ where }: any) => {
+        findFirst: async ({ where }: { where: { id: string; userId: string } }) => {
           const doc = documentsTable.get(where.id);
           if (doc && doc.userId === where.userId) return doc;
           return null;
         },
-        update: async ({ where, data }: any) => {
+        update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Document> }) => {
           const existing = documentsTable.get(where.id);
           const updated = { ...existing, ...data };
           documentsTable.set(where.id, updated);
           return updated;
         },
       },
-      $transaction: async (cb: any) => cb(fullMockPrisma),
+      $transaction: async <T>(cb: (tx: DB.PrismaClient) => Promise<T>) => cb(fullMockPrisma),
       $disconnect: async () => {},
     } as unknown as PrismaClient;
 
     app = await buildApp();
     app.prisma = fullMockPrisma;
-    (app as any).s3Service = mockS3Service;
+    app.s3Service = mockS3Service;
     await app.ready();
 
     // Register User A
@@ -281,7 +283,7 @@ describe('Document Text & Metadata Extraction Worker', () => {
     expect(body.success).toBe(true);
     expect(body.data.ocrStatus).toBe('PENDING');
 
-    const inTable = documentsTable.get(docIdUserA);
+    const inTable = required(documentsTable.get(docIdUserA));
     expect(inTable.ocrStatus).toBe('PENDING');
   });
 

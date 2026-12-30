@@ -1,10 +1,10 @@
 import {
   PrismaClient,
+  type UserProfile, type EducationRecord, type LanguageSkill, type Achievement, type Experience,
   EligibilityStatus,
   RequirementCategory,
   RequirementOperator,
   EducationLevel,
-  LanguageTestType,
 } from '@scholaris/database';
 import {
   EligibilityCriterionResult,
@@ -101,7 +101,7 @@ export class EligibilityMatcherService {
     let requirements = scholarship.requirements;
     if (requirements.length === 0 && this.requirementsService) {
       const extraction = await this.requirementsService.extractRequirements(scholarshipId, userId);
-      requirements = extraction.requirements as any;
+      requirements = extraction.requirements;
     }
 
     // Fetch student's comprehensive profile data
@@ -139,7 +139,6 @@ export class EligibilityMatcherService {
 
     // Calculate aggregated statistics
     const mandatoryEvaluations = evaluations.filter((e) => e.isMandatory !== false);
-    const preferredEvaluations = evaluations.filter((e) => e.isMandatory === false);
 
     const satisfiedCount = evaluations.filter((e) => e.isMet === true).length;
     const failedCount = evaluations.filter((e) => e.isMet === false).length;
@@ -205,8 +204,8 @@ export class EligibilityMatcherService {
     };
 
     const criteriaBreakdownPayload = {
-      criteria: evaluations,
-      summary,
+      criteria: evaluations.map(item => ({ ...item })),
+      summary: { ...summary },
     };
 
     // Upsert into EligibilityResult table
@@ -222,12 +221,12 @@ export class EligibilityMatcherService {
         scholarshipId,
         status,
         score,
-        criteriaBreakdown: criteriaBreakdownPayload as any,
+        criteriaBreakdown: criteriaBreakdownPayload,
       },
       update: {
         status,
         score,
-        criteriaBreakdown: criteriaBreakdownPayload as any,
+        criteriaBreakdown: criteriaBreakdownPayload,
         evaluatedAt: new Date(),
       },
     });
@@ -264,11 +263,14 @@ export class EligibilityMatcherService {
       return null;
     }
 
-    const rawBreakdown = record.criteriaBreakdown as any;
+    // Historical results stored the criteria array before summaries were added.
+    const rawBreakdown = record.criteriaBreakdown as unknown as
+      | EligibilityCriterionResult[]
+      | { criteria: EligibilityCriterionResult[]; summary?: EligibilityEvaluationSummary };
     const criteria: EligibilityCriterionResult[] = Array.isArray(rawBreakdown)
       ? rawBreakdown
       : rawBreakdown?.criteria || [];
-    const summary: EligibilityEvaluationSummary | undefined = rawBreakdown?.summary;
+    const summary: EligibilityEvaluationSummary | undefined = Array.isArray(rawBreakdown) ? undefined : rawBreakdown?.summary;
 
     return {
       id: record.id,
@@ -295,11 +297,11 @@ export class EligibilityMatcherService {
       description?: string | null;
     },
     student: {
-      profile: any;
-      educationRecords: any[];
-      languageSkills: any[];
-      achievements: any[];
-      experiences: any[];
+      profile: UserProfile | null;
+      educationRecords: EducationRecord[];
+      languageSkills: LanguageSkill[];
+      achievements: Achievement[];
+      experiences: Experience[];
     }
   ): EligibilityCriterionResult {
     switch (req.category) {
@@ -335,7 +337,7 @@ export class EligibilityMatcherService {
    */
   private evaluateGpa(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean },
-    educationRecords: any[]
+    educationRecords: EducationRecord[]
   ): EligibilityCriterionResult {
     if (!educationRecords || educationRecords.length === 0) {
       return {
@@ -434,7 +436,7 @@ export class EligibilityMatcherService {
    */
   private evaluateAge(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean },
-    profile: any
+    profile: UserProfile | null
   ): EligibilityCriterionResult {
     if (!profile || !profile.dateOfBirth) {
       return {
@@ -502,7 +504,7 @@ export class EligibilityMatcherService {
    */
   private evaluateDegreeLevel(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean },
-    educationRecords: any[]
+    educationRecords: EducationRecord[]
   ): EligibilityCriterionResult {
     if (!educationRecords || educationRecords.length === 0) {
       return {
@@ -574,7 +576,7 @@ export class EligibilityMatcherService {
    */
   private evaluateNationality(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean },
-    profile: any
+    profile: UserProfile | null
   ): EligibilityCriterionResult {
     if (!profile || !profile.nationality) {
       return {
@@ -687,7 +689,7 @@ export class EligibilityMatcherService {
    */
   private evaluateLanguage(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean },
-    languageSkills: any[]
+    languageSkills: LanguageSkill[]
   ): EligibilityCriterionResult {
     const reqVal = req.requiredValue.toUpperCase().trim();
     const missingField = reqVal.includes('IELTS')
@@ -848,7 +850,7 @@ export class EligibilityMatcherService {
    */
   private evaluateField(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean },
-    educationRecords: any[]
+    educationRecords: EducationRecord[]
   ): EligibilityCriterionResult {
     const reqVal = req.requiredValue.toUpperCase().trim();
     if (reqVal === 'ALL' || reqVal === 'ANY' || reqVal === 'OPEN') {
@@ -909,7 +911,7 @@ export class EligibilityMatcherService {
    */
   private evaluateFinancial(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean },
-    profile: any
+    profile: UserProfile | null
   ): EligibilityCriterionResult {
     if (profile?.familyIncomeTier || profile?.financialStatement) {
       return {
@@ -942,8 +944,8 @@ export class EligibilityMatcherService {
    */
   private evaluateOther(
     req: { id: string; operator: RequirementOperator; requiredValue: string; isMandatory: boolean; description?: string | null },
-    achievements: any[],
-    experiences: any[]
+    achievements: Achievement[],
+    experiences: Experience[]
   ): EligibilityCriterionResult {
     const hasActivities = achievements.length > 0 || experiences.length > 0;
     return {

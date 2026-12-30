@@ -1,4 +1,4 @@
-import { PrismaClient, VerificationStatus } from '@scholaris/database';
+import { type Prisma, PrismaClient, VerificationStatus } from '@scholaris/database';
 import { AnalyzeScholarshipInput } from '@scholaris/validation';
 import { ScholarshipFetcherService, FetchedWebContent } from './scholarship-fetcher.service.js';
 import { AppError } from '@scholaris/shared';
@@ -11,7 +11,7 @@ export interface ListScholarshipsQuery {
 }
 
 export interface AnalyzeResult {
-  scholarship: any;
+  scholarship: Prisma.ScholarshipGetPayload<{ include: { sources: true } }>;
   isExisting: boolean;
   extractedPreview: {
     title: string;
@@ -75,7 +75,7 @@ export class ScholarshipService {
     if (existing) {
       // Ensure current sourceUrl is tracked in sources
       const hasSource = existing.sources.some(
-        (s: any) => s.sourceUrl === input.url || s.sourceUrl === fetched.finalUrl
+        (s) => s.sourceUrl === input.url || s.sourceUrl === fetched.finalUrl
       );
       if (!hasSource) {
         await this.prisma.scholarshipSource.create({
@@ -169,7 +169,7 @@ export class ScholarshipService {
     const limit = Math.min(100, Math.max(1, query.limit || 20));
     const skip = (page - 1) * limit;
 
-    const where: any = {};
+    const where: Prisma.ScholarshipWhereInput = {};
     if (query.status) {
       where.verificationStatus = query.status;
     }

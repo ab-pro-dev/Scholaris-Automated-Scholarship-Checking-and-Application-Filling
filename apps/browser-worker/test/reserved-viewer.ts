@@ -474,19 +474,27 @@ export async function mountPilot(app: Awaited<ReturnType<typeof buildApp>>, root
         },
         async destroy(id) {
           assert.equal((await fields()).length, 0);
-          try {
-            await relay.closeAfterRead(id);
-          } finally {
+          const destroySandbox = async () => {
             try {
               await watch.destroy(id);
             } catch (error) {
-              // Cancellation may revoke an in-flight heartbeat before the stop request arrives.
-              // A forced exit is sufficient only for a cancelled assignment, never a read.
+              // Cancellation can revoke the heartbeat before the stop request arrives.
               const row = await db.handoffReservation.findUnique({ where: { assignment: id } });
               if (id !== session?.assignment || row?.reason !== 'CANCELLED' ||
                   !await supervisor.destroyed(id)) throw error;
             }
+          };
+          try {
+            await relay.closeAfterRead(id);
+          } catch (closeError) {
+            try {
+              await destroySandbox();
+            } catch (destroyError) {
+              throw new AggregateError([closeError, destroyError], 'Relay and sandbox cleanup failed');
+            }
+            throw closeError;
           }
+          await destroySandbox();
           assert.ok(page.isClosed() && !sandbox.isConnected());
         },
       };

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import {
   PrismaClient,
+  type EligibilityRequirement,
   RequirementCategory,
   RequirementOperator,
 } from '@scholaris/database';
@@ -43,7 +44,7 @@ export type ExtractedRequirementsOutput = z.infer<
 
 export interface ExtractionResult {
   scholarshipId: string;
-  requirements: any[];
+  requirements: EligibilityRequirement[];
   extractionSummary: string;
   totalCount: number;
   mandatoryCount: number;
@@ -95,7 +96,7 @@ export class ScholarshipRequirementsService {
       try {
         const fetched = await this.fetcher.fetchSafeContent(scholarship.websiteUrl);
         contentSnippet = fetched.cleanText;
-      } catch (err: any) {
+      } catch {
         contentSnippet = `Title: ${scholarship.title}. Provider: ${scholarship.providerName}. URL: ${scholarship.websiteUrl}`;
       }
     }

@@ -1,3 +1,4 @@
+import type {} from './plugins/service-overrides.js';
 import Fastify, { FastifyError, FastifyInstance, FastifyServerOptions } from 'fastify';
 import cors from '@fastify/cors';
 import helmet from '@fastify/helmet';
@@ -71,16 +72,17 @@ export async function buildApp(opts: FastifyServerOptions = {}): Promise<Fastify
     }
 
     if (error.name === 'AIRateLimitError') {
-      const rateLimitErr = error as any;
-      if (rateLimitErr.retryAfterSeconds) {
-        reply.header('Retry-After', rateLimitErr.retryAfterSeconds);
+      const retryAfterSeconds = 'retryAfterSeconds' in error && typeof error.retryAfterSeconds === 'number'
+        ? error.retryAfterSeconds : undefined;
+      if (retryAfterSeconds) {
+        reply.header('Retry-After', retryAfterSeconds);
       }
       return reply.status(429).send({
         success: false,
         error: {
           code: 'RATE_LIMIT_EXCEEDED',
           message: error.message,
-          retryAfterSeconds: rateLimitErr.retryAfterSeconds,
+          retryAfterSeconds: retryAfterSeconds,
         },
       });
     }
@@ -113,7 +115,7 @@ export async function buildApp(opts: FastifyServerOptions = {}): Promise<Fastify
       });
     }
 
-    const prismaCode = (error as any)?.code;
+    const prismaCode = 'code' in error ? error.code : undefined;
     if (
       error.name === 'PrismaClientInitializationError' ||
       prismaCode === 'P1001' ||

@@ -1,3 +1,4 @@
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -6,7 +7,6 @@ import { buildApp } from '../src/app.js';
 import { calculateAICost } from '../src/modules/ai/pricing.js';
 import { AIRateLimiter, AIRateLimitError } from '../src/modules/ai/ai-rate-limiter.js';
 import { AIAuditService } from '../src/modules/ai/ai-audit.service.js';
-import { AIController } from '../src/modules/ai/ai.controller.js';
 import { BaseAIProvider, AIService, RawAIResponse, AIExecutionOptions } from '@scholaris/ai';
 import { PrismaClient } from '@scholaris/database';
 
@@ -53,9 +53,9 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database
-  const usersTable = new Map<string, any>();
-  const profilesTable = new Map<string, any>();
-  const aiRequestsTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const profilesTable = new Map<string, Partial<DB.UserProfile>>();
+  const aiRequestsTable = new Map<string, Partial<DB.AIRequest>>();
 
   const mockPrisma = {
     user: {
@@ -66,7 +66,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         usersTable.set(id, user);
@@ -74,7 +74,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
       },
     },
     userProfile: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = randomUUID();
         const profile = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         profilesTable.set(data.userId, profile);
@@ -82,7 +82,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
       },
     },
     aIRequest: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.AIRequest> }) => {
         const id = randomUUID();
         const record = {
           id,
@@ -92,7 +92,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
         aiRequestsTable.set(id, record);
         return record;
       },
-      findMany: async ({ where, skip = 0, take = 50, orderBy }: any = {}) => {
+      findMany: async ({ where, skip = 0, take = 50 }: { where?: { provider?: string; status?: string; taskType?: string; userId?: string }; skip?: number; take?: number } = {}) => {
         let results = Array.from(aiRequestsTable.values());
         if (where?.userId) {
           results = results.filter((r) => r.userId === where.userId);
@@ -108,7 +108,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
         }
         return results.slice(skip, skip + take);
       },
-      count: async ({ where }: any = {}) => {
+      count: async ({ where }: { where?: { userId?: string } } = {}) => {
         let results = Array.from(aiRequestsTable.values());
         if (where?.userId) {
           results = results.filter((r) => r.userId === where.userId);
@@ -116,7 +116,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
         return results.length;
       },
     },
-    $transaction: async (callback: any) => {
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => {
       return callback(mockPrisma);
     },
     $disconnect: async () => {},
@@ -127,7 +127,7 @@ describe('AI Token Usage & Cost Auditing (TASK-014)', () => {
 
   beforeAll(async () => {
     app = await buildApp();
-    (app as any).prisma = mockPrisma;
+    app.prisma = mockPrisma;
 
     // Create a student user
     const userRes = await app.inject({

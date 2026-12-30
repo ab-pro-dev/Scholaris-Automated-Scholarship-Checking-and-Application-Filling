@@ -1,6 +1,5 @@
 import { FastifyReply, FastifyRequest } from 'fastify';
 import { AIAuditService } from './ai-audit.service.js';
-import { prisma } from '@scholaris/database';
 import { aiService } from '../../config/ai.js';
 import { AIProviderType, AITaskType, AIRequestStatus } from '@scholaris/database';
 
@@ -16,7 +15,7 @@ export class AIController {
       return this.customAuditService;
     }
     const prisma = request.server.prisma;
-    return new AIAuditService(prisma, (request.server as any).aiService || aiService);
+    return new AIAuditService(prisma, request.server.aiService || aiService);
   }
 
   /**

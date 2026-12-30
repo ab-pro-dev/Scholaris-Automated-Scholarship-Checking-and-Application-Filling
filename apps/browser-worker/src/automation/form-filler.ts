@@ -1,7 +1,7 @@
 import { Page, Locator } from 'playwright';
 import { FieldType } from '@scholaris/database';
 import { FileUploader, DocumentPayload } from './file-uploader.js';
-import { SubmissionGuard, MandatorySubmissionApprovalError } from '../security/submission-guard.js';
+import { SubmissionGuard } from '../security/submission-guard.js';
 
 export interface FieldToFill {
   fieldId?: string;
@@ -178,14 +178,14 @@ export class FormFiller {
         default:
           return await this.fillTextInput(page, field, typingDelayMs);
       }
-    } catch (err: any) {
+    } catch (err) {
       return {
         fieldKey: field.fieldKey,
         label: field.label,
         fieldType,
         value: field.value,
         status: 'FAILED',
-        error: err.message,
+        error: err instanceof Error ? err.message : 'Could not fill field.',
       };
     }
   }

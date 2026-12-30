@@ -1,5 +1,5 @@
 import { Page } from 'playwright';
-import { ChallengeType, ChallengeDetectionResult } from '@scholaris/types';
+import { ChallengeDetectionResult } from '@scholaris/types';
 
 export interface ChallengeDetectionOptions {
   checkCaptcha?: boolean;
@@ -171,7 +171,7 @@ export class ChallengeDetector {
       }, options);
 
       return evaluation;
-    } catch (err: any) {
+    } catch {
       // In case evaluation fails due to navigation or premature page close
       return {
         detected: false,

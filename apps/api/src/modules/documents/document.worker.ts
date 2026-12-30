@@ -58,11 +58,11 @@ export async function processDocumentExtraction(
       textLength: result.text.length,
       pageCount: result.pageCount,
     };
-  } catch (err: any) {
+  } catch (err) {
     const errorMessage =
       err instanceof DocumentExtractionError
         ? err.message
-        : `Extraction failure: ${err.message || 'Unknown error'}`;
+        : `Extraction failure: ${err instanceof Error && err.message || 'Unknown error'}`;
 
     // Mark status as FAILED without throwing to avoid crash loops
     try {
@@ -72,8 +72,8 @@ export async function processDocumentExtraction(
           ocrStatus: 'FAILED',
         },
       });
-    } catch (dbErr: any) {
-      console.error(`Failed to update document status to FAILED: ${dbErr.message}`);
+    } catch (dbErr) {
+      console.error(`Failed to update document status to FAILED: ${dbErr instanceof Error ? dbErr.message : 'Unknown error'}`);
     }
 
     return {
@@ -100,7 +100,7 @@ export function createDocumentWorker(
         return processDocumentExtraction(job.data, prisma, s3Service, extractor);
       },
       {
-        connection: connection as any,
+        connection,
         concurrency: 5,
       }
     );
@@ -118,9 +118,9 @@ export function createDocumentWorker(
     });
 
     return worker;
-  } catch (err: any) {
+  } catch (err) {
     if (env.NODE_ENV !== 'test') {
-      console.warn(`Could not start BullMQ worker: ${err.message}`);
+      console.warn(`Could not start BullMQ worker: ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
     return null;
   }

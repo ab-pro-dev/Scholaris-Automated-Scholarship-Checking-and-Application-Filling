@@ -128,7 +128,7 @@ export const replace = (page: Page) => page.evaluate(() => (window as FixtureWin
 export const snapshot = (page: Page) => page.evaluate(() => {
   const f = (window as FixtureWindow).fixture;
   return { ...f.state(), signals: f.signals, visible: f.visible,
-    cached: sessionStorage.hasOwnProperty('profile'), access: localStorage.getItem('access') };
+    cached: Object.hasOwn(sessionStorage, 'profile'), access: localStorage.getItem('access') };
 });
 
 export async function openTabs(browser: Browser, mode: Mode, broadcast = true) {

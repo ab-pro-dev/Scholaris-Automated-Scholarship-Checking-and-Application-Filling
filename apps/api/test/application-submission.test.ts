@@ -1,3 +1,6 @@
+import { required } from './support/records.js';
+import type * as DB from '@scholaris/database';
+import type * as Fixture from './support/records.js';
 import { describe, vi, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -8,10 +11,10 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
   let app: FastifyInstance;
 
   // In-memory mock tables
-  const scholarshipsTable = new Map<string, any>();
-  const applicationsTable = new Map<string, any>();
-  const missingInfoTable = new Map<string, any>();
-  const automationJobsTable = new Map<string, any>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const applicationsTable = new Map<string, Fixture.Application>();
+  const missingInfoTable = new Map<string, Partial<DB.MissingInformation>>();
+  const automationJobsTable = new Map<string, Partial<DB.AutomationJob>>();
 
   const studentUserId = randomUUID();
   const otherUserId = randomUUID();
@@ -23,37 +26,37 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
     $disconnect: async () => {},
     $transaction: async (fn: (db: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
     scholarship: {
-      findUnique: async ({ where }: any) => scholarshipsTable.get(where.id) || null,
+      findUnique: async ({ where }: { where: { id: string } }) => scholarshipsTable.get(where.id) || null,
     },
     application: {
-      findUnique: async ({ where, include }: any) => {
+      findUnique: async ({ where, include }: { where: { id: string }; include?: DB.Prisma.ApplicationInclude }) => {
         const appRecord = applicationsTable.get(where.id);
         if (!appRecord) return null;
-        const res: any = {
+        const res: Fixture.Application = {
           ...appRecord, fieldMappings: [], missingInformation: [],
           automationJobs: [{ id: previewJobId, type: 'FILL_FORM', status: 'COMPLETED', createdAt: new Date(0),
             browserSessions: [{ lastScreenshotUrl: `previews/${appRecord.userId}/${appRecord.id}/${previewJobId}-${'a'.repeat(64)}.jpg` }],
           }],
         };
         if (include?.scholarship) {
-          res.scholarship = scholarshipsTable.get(appRecord.scholarshipId) || null;
+          res.scholarship = scholarshipsTable.get(required(appRecord.scholarshipId)) || null;
         }
         return res;
       },
-      update: async ({ where, data, include }: any) => {
+      update: async ({ where, data, include }: { where: { id: string }; data: Partial<DB.Application>; include?: DB.Prisma.ApplicationInclude }) => {
         const existing = applicationsTable.get(where.id);
         if (!existing) throw new Error('Not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
         applicationsTable.set(where.id, updated);
-        const res: any = { ...updated };
+        const res: Fixture.Application = { ...updated };
         if (include?.scholarship) {
-          res.scholarship = scholarshipsTable.get(updated.scholarshipId) || null;
+          res.scholarship = scholarshipsTable.get(required(updated.scholarshipId)) || null;
         }
         return res;
       },
     },
     missingInformation: {
-      count: async ({ where }: any) => {
+      count: async ({ where }: { where: { applicationId: string; isResolved: boolean } }) => {
         return Array.from(missingInfoTable.values()).filter(
           (m) =>
             m.applicationId === where.applicationId &&
@@ -62,13 +65,13 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
       },
     },
     automationJob: {
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<DB.AutomationJob> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         automationJobsTable.set(id, record);
         return record;
       },
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: { applicationId: string; type: string } }) => {
         return (
           Array.from(automationJobsTable.values())
             .filter((j) => {
@@ -76,10 +79,10 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
               if (where.type && j.type !== where.type) return false;
               return true;
             })
-            .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0] || null
+            .sort((a, b) => required(b.createdAt).getTime() - required(a.createdAt).getTime())[0] || null
         );
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.AutomationJob> }) => {
         const existing = automationJobsTable.get(where.id);
         if (!existing) throw new Error('Not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -92,7 +95,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
   beforeAll(async () => {
     vi.spyOn(queue, 'enqueueAutomationJob').mockResolvedValue(true);
     app = await buildApp();
-    app.prisma = mockPrisma as any;
+    app.prisma = mockPrisma as unknown as DB.PrismaClient;
     await app.ready();
 
     studentToken = app.jwt.sign({ sub: studentUserId, email: 'student@scholaris.test', role: 'STUDENT' });
@@ -134,7 +137,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
       id: missingId,
       applicationId,
       prompt: 'Upload Official Transcript',
-      category: 'DOCUMENT',
+      category: 'DOCUMENT_UPLOAD',
       isResolved: false,
     });
 
@@ -204,7 +207,7 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
     expect(body.data.notes).toContain('Alexander Wright');
 
     // Verify DB update
-    const updated = applicationsTable.get(applicationId);
+    const updated = required(applicationsTable.get(applicationId));
     expect(updated.status).toBe('AWAITING_APPROVAL');
     expect(updated.userApprovedAt).toBeInstanceOf(Date);
   });
@@ -425,11 +428,11 @@ describe('Explicit User Authorization & Submission Execution (TASK-028)', () => 
     expect(body.data.jobId).toBeDefined();
 
     // Verify DB update
-    const updated = applicationsTable.get(applicationId);
+    const updated = required(applicationsTable.get(applicationId));
     expect(updated.status).toBe('SUBMITTING');
 
     // Verify automation job was created
-    const createdJob = automationJobsTable.get(body.data.jobId);
+    const createdJob = required(automationJobsTable.get(body.data.jobId));
     expect(createdJob).toBeDefined();
     expect(createdJob.type).toBe('SUBMIT_APPLICATION');
     expect(createdJob.applicationId).toBe(applicationId);

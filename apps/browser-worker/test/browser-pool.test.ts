@@ -11,9 +11,7 @@ describe('BrowserPool & Isolated Context Lifecycle (TASK-021)', () => {
 
   afterAll(async () => {
     await browserPool.close();
-    try {
-      await fs.rm(testScreenshotsDir, { recursive: true, force: true });
-    } catch {}
+    await fs.rm(testScreenshotsDir, { recursive: true, force: true });
   });
 
   it('launches a headless Chromium browser instance', async () => {

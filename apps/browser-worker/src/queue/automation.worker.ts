@@ -80,7 +80,9 @@ export async function processBrowserAutomationJob(
         where: { id: jobId },
         data: { status: 'ACTIVE' },
       });
-    } catch {}
+    } catch {
+      console.warn('Could not mark the job active.');
+    }
   }
 
   // Only the worker that won the database claim can renew a job. A heartbeat
@@ -435,7 +437,9 @@ export async function processBrowserAutomationJob(
             lastScreenshotUrl: screenshotPath,
           },
         });
-      } catch {}
+      } catch {
+        console.warn('Could not record browser session completion.');
+      }
     }
 
     if (!extracted && type !== 'FILL_FORM') {
@@ -444,7 +448,9 @@ export async function processBrowserAutomationJob(
           where: { id: jobId },
           data: { status: 'COMPLETED' },
         });
-      } catch {}
+      } catch {
+        console.warn('Could not record automation completion.');
+      }
     }
 
     return {
@@ -455,7 +461,8 @@ export async function processBrowserAutomationJob(
       screenshotPath,
       blockedRequestsCount: session.blockedRequests.length,
     };
-  } catch (err: any) {
+  } catch (cause) {
+    let err = cause instanceof Error ? cause : new Error('Automation failed.');
     // Playwright errors can contain typed values. Keep them out of persisted logs and Redis.
     if (restoring && !(err instanceof MandatorySubmissionApprovalError)) {
       err = new Error('The approved form could not be verified. Preview and sign again.');
@@ -531,7 +538,9 @@ export async function processBrowserAutomationJob(
             lastScreenshotUrl: screenshotPath,
           },
         });
-      } catch {}
+      } catch {
+        console.warn('Could not record browser session failure.');
+      }
     }
 
     try {
@@ -542,7 +551,9 @@ export async function processBrowserAutomationJob(
           errorLog: err.message,
         },
       });
-    } catch {}
+    } catch {
+      console.warn('Could not record automation failure.');
+    }
 
     return {
       success: false,
@@ -570,7 +581,7 @@ export function createBrowserWorker(
       return processBrowserAutomationJob(job.data, prisma, browserPool, screenshotService);
     },
     {
-      connection: connection as any,
+      connection,
       concurrency: env.BROWSER_WORKER_CONCURRENCY,
     }
   );

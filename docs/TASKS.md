@@ -39,8 +39,9 @@ Tasks must be executed sequentially following their defined dependencies.
 - **Completed locally** — Task 19: [Local backup and restored upgrade](PROGRESS.md#phase-2--local-backup-and-restored-upgrade-2026-12-30). Restored a private backup, verified the baseline and applied four migrations on the isolated copy. All original values were preserved.
 - **Completed locally** — Task 20: [Local database upgrade](PROGRESS.md#phase-2--local-database-upgrade-2026-12-30). Registered the original baseline and applied all four upgrades. Verified data preservation, schema, checksums, constraints and Prisma reads.
 - **Completed locally** — Task 21: [Local API and dashboard smoke test](PROGRESS.md#phase-2--local-api-and-dashboard-smoke-test-2026-12-30). Chromium verified cookie sessions, reminders, scholarship details, tracking and review against the upgraded database.
-- **Completed locally** — Task 22: [Deadline regression fixes](PROGRESS.md#phase-2--deadline-regression-fixes-2026-12-30). Preserved exact first-hour UK summer cutoffs and corrected the expired tracker assertion. All 781 workspace tests, five separately enabled integrations and 35 production browser checks passed. Web lint remains unconfigured.
-- **Next proposed** — Configure workspace lint and add CI enforcement.
+- **Completed locally** — Task 22: [Deadline regression fixes](PROGRESS.md#phase-2--deadline-regression-fixes-2026-12-30). Preserved exact first-hour UK summer cutoffs and corrected the expired tracker assertion. All 781 workspace tests, five separately enabled integrations and 35 production browser checks passed. Web lint setup followed in Task 23.
+- **Completed locally** — Task 23: [Workspace ESLint and CI](PROGRESS.md#phase-2--workspace-eslint-and-ci-2026-12-30). Root and web lint pass with zero warnings. Typed application code and test fixtures, corrected React effects and added CI lint enforcement.
+- **Next proposed** — Commit the verified deadline and lint milestones, keeping unrelated local artifacts out of version control.
 
 ## Orbit frontend redesign
 

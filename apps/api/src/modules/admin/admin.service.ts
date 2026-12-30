@@ -1,4 +1,4 @@
-import { PrismaClient } from '@scholaris/database';
+import { type Prisma, PrismaClient } from '@scholaris/database';
 import {
   AdminSystemMetricsDTO,
   AdminAuditLogPageDTO,
@@ -146,7 +146,7 @@ export class AdminService {
     const limit = Math.min(100, Math.max(1, Number(query.limit) || 25));
     const skip = (page - 1) * limit;
 
-    const where: Record<string, any> = {};
+    const where: Prisma.AuditLogWhereInput = {};
     if (query.userId) {
       where.userId = query.userId;
     }

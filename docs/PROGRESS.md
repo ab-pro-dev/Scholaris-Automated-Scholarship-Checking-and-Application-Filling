@@ -6,13 +6,23 @@ This file is the living memory of the **Scholaris** project (formerly ASCAF). It
 
 ## 1. Current State Summary
 
-- **Current work** Scholaris Intelligence Upgrade, Phase 2 Task 22 verified the deadline milestone locally. Web lint remains unconfigured. Production preflight, deployment and privacy clearance remain outstanding.
+- **Current work** Scholaris Intelligence Upgrade, Phase 2 Task 23 configured workspace lint and passed local regression checks. The deadline and lint milestones are ready for commit. Production preflight, deployment and privacy clearance remain outstanding.
 - **Handoff pilot** TASK-023 has a single opt-in command for all five connected pilot suites. No real provider has been enabled. Public deployments still use manual completion and public retry.
 - **Outstanding checks** Repeat isolation and restart checks on the deployment host before enabling live jobs.
 
 ---
 
 ## 2. Recently Completed Tasks and Active Work
+
+### Phase 2 · Workspace ESLint and CI (2026-12-30)
+
+Use `pnpm lint` at the repository root for JavaScript, TypeScript, React, Hooks and Next.js checks. Use `pnpm --filter @scholaris/web lint` for just the web workspace. Both commands fail on warnings. The [flat configuration](../eslint.config.mjs) excludes generated output and temporary migration clients. [CI](../.github/workflows/ci.yml) runs the root command after the frozen install. The workflow passed local actionlint validation. The hosted workflow has not run for these changes.
+
+Replaced explicit untyped values in application code and test fixtures, removed unused code, corrected effect dependencies and made cleanup errors observable. Tests now use typed partial records and current scholarship fields. The preview test checks for an actual submit event on the local fixture. No bulk lint suppression file remains. In-memory probes confirmed that unused variables, explicit `any`, invalid Hooks usage, Next.js image warnings and undeclared script variables are detected.
+
+Both lint commands, frozen install, Prisma validation, workspace type checks, strict checks for the changed test fixtures, browser split configuration and production builds passed. After fixing stale test setup assignments, a standalone workspace run passed 781 tests with the original timeouts. One form-filling test had timed out under parallel build load. All five opt-in integrations, both database migration rehearsals, 35 built-web browser checks and five isolated handoff pilot suites passed. The pilot restored the default web build. No external portal submissions were performed.
+
+The registry marks ESLint 9 deprecated. Version 9.39.5 is within the installed React plugin's supported range. Recheck the plugin's peer requirements before upgrading to ESLint 10.
 
 ### Phase 2 · Deadline regression fixes (2026-12-30)
 
@@ -1339,4 +1349,4 @@ Repeat with `pnpm --dir apps/api exec vitest run test/scholarship-verification.t
 
 ## 5. Next Recommended Task
 
-Configure workspace lint and add CI enforcement. Exclude generated declarations, local design-tool state and the repository bundle. Physical-device testing remains pending. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.
+Commit the deadline changes with their migration and tests, then the lint configuration, CI checks and typed fixture changes. Exclude generated declarations, local design-tool state and the repository bundle. Physical-device testing remains pending. Keep public handoff disabled pending provider approval, deployed transport and target-host checks.

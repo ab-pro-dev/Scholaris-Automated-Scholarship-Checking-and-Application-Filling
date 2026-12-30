@@ -229,9 +229,9 @@ export async function validateUrlForSSRF(
       const records = await dns.lookup(hostname, { all: true });
       resolvedIps = records.map((r) => r.address);
     }
-  } catch (err: any) {
+  } catch (err) {
     throw new SSRFProtectionError(
-      `Failed to resolve domain '${hostname}': ${err.message || 'DNS lookup failed'}`
+      `Failed to resolve domain '${hostname}': ${err instanceof Error && err.message || 'DNS lookup failed'}`
     );
   }
 

@@ -41,7 +41,7 @@ export function getDocumentQueue(): Queue<DocumentExtractionJobData> {
   if (!documentQueue) {
     const connection = getRedisConnection();
     documentQueue = new Queue<DocumentExtractionJobData>(DOCUMENT_EXTRACTION_QUEUE_NAME, {
-      connection: connection as any,
+      connection,
       defaultJobOptions: {
         attempts: 3,
         backoff: {
@@ -72,9 +72,9 @@ export async function enqueueDocumentExtraction(
     const queue = getDocumentQueue();
     await queue.add('extract-text', data);
     return true;
-  } catch (err: any) {
+  } catch (err) {
     console.warn(
-      `Unable to enqueue BullMQ extraction job (Redis unavailable): ${err.message}`
+      `Unable to enqueue BullMQ extraction job (Redis unavailable): ${err instanceof Error ? err.message : 'Unknown error'}`
     );
     return false;
   }

@@ -18,7 +18,7 @@ interface ListQuery {
 export class DocumentController {
   private getService(request: FastifyRequest): DocumentService {
     // S3Service instance can be injected or default instantiated
-    const s3Service = (request.server as any).s3Service || new S3Service();
+    const s3Service = request.server.s3Service || new S3Service();
     return new DocumentService(request.server.prisma, s3Service);
   }
 

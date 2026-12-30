@@ -1,4 +1,4 @@
-import { PrismaClient } from '@scholaris/database';
+import { type Prisma, PrismaClient } from '@scholaris/database';
 import { NotFoundError, ForbiddenError, ValidationError } from '@scholaris/shared';
 import { ResumeSessionInput } from '@scholaris/validation';
 import { applicationUrl } from '../applications/application-url.js';
@@ -122,7 +122,7 @@ export class AutomationService {
    * Lists notifications for a student.
    */
   async getNotifications(userId: string, options: { unreadOnly?: boolean } = {}) {
-    const where: any = { userId };
+    const where: Prisma.NotificationWhereInput = { userId };
     if (options.unreadOnly) {
       where.isRead = false;
     }

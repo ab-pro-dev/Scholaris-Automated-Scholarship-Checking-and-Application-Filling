@@ -86,11 +86,11 @@ export class LoginSessions {
 
   identity(credentials: Credentials) {
     const login = this.authenticate(credentials);
-    const server = this;
+    const isActive = () => this.available && this.active(login);
     return {
       owner: login.owner, session: login.id, authenticatedAt: login.authenticatedAt,
       expiresAt: login.expiresAt, role: this.account(login.owner).role,
-      get active() { return server.available && server.active(login); },
+      get active() { return isActive(); },
     };
   }
 

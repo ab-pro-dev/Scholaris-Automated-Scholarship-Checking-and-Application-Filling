@@ -34,8 +34,8 @@ export class ScreenshotService {
   async ensureDirectory(): Promise<void> {
     try {
       await fs.mkdir(this.baseDir, { recursive: true });
-    } catch (err: any) {
-      console.warn(`Could not create screenshots directory '${this.baseDir}': ${err.message}`);
+    } catch (err) {
+      console.warn(`Could not create screenshots directory '${this.baseDir}': ${err instanceof Error ? err.message : 'Unknown error'}`);
     }
   }
 

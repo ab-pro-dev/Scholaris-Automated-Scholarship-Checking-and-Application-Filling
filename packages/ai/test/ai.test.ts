@@ -2,7 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { z } from 'zod';
 import { BaseAIProvider } from '../src/providers/base.provider.js';
 import { AIService } from '../src/ai.service.js';
-import { anonymizePII, deAnonymizePII } from '../src/anonymizer.js';
+import { anonymizePII } from '../src/anonymizer.js';
 import {
   AIProviderError,
   AISchemaValidationError,

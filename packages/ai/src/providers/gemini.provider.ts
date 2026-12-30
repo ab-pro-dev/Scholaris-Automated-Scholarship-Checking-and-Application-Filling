@@ -64,9 +64,12 @@ export class GeminiProvider extends BaseAIProvider {
       } catch {
         throw new AIProviderError('GEMINI', 'Gemini returned no usable text.', 500, false, undefined, usage);
       }
-    } catch (err: any) {
+    } catch (err) {
       if (err instanceof AIProviderError) throw err;
-      const statusCode = err.status || err.statusCode || (err.message?.includes('429') ? 429 : 500);
+      const details = err && typeof err === 'object' ? err : {};
+      const statusCode = 'status' in details && typeof details.status === 'number' ? details.status
+        : 'statusCode' in details && typeof details.statusCode === 'number' ? details.statusCode
+        : err instanceof Error && err.message.includes('429') ? 429 : 500;
       const isRetryable = statusCode === 429 || statusCode >= 500;
 
       throw new AIProviderError(

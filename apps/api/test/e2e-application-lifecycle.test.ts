@@ -1,3 +1,6 @@
+import { required } from './support/records.js';
+import type * as DB from '@scholaris/database';
+import type * as Fixture from './support/records.js';
 import { describe, vi, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -7,14 +10,14 @@ import { buildApp } from '../src/app.js';
 describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
   let app: FastifyInstance;
 
-  const scholarshipsTable = new Map<string, any>();
-  const applicationsTable = new Map<string, any>();
-  const applicationFieldsTable = new Map<string, any>();
-  const fieldMappingsTable = new Map<string, any>();
-  const missingInfoTable = new Map<string, any>();
-  const applicationDocumentsTable = new Map<string, any>();
-  const browserSessionsTable = new Map<string, any>();
-  const automationJobsTable = new Map<string, any>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const applicationsTable = new Map<string, Fixture.Application>();
+  const applicationFieldsTable = new Map<string, Partial<DB.ApplicationField>>();
+  const fieldMappingsTable = new Map<string, Partial<DB.FieldMapping>>();
+  const missingInfoTable = new Map<string, Partial<DB.MissingInformation>>();
+  const applicationDocumentsTable = new Map<string, Partial<DB.ApplicationDocument>>();
+  const browserSessionsTable = new Map<string, Partial<DB.BrowserSession>>();
+  const automationJobsTable = new Map<string, Partial<DB.AutomationJob>>();
 
   const studentUserId = randomUUID();
   let studentToken = '';
@@ -23,28 +26,28 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
     $disconnect: async () => {},
     $transaction: async (fn: (tx: unknown) => Promise<unknown>): Promise<unknown> => fn(mockPrisma),
     scholarship: {
-      findUnique: async ({ where }: any) => scholarshipsTable.get(where.id) || null,
+      findUnique: async ({ where }: { where: { id: string } }) => scholarshipsTable.get(where.id) || null,
     },
     applicationField: {
-      findFirst: async ({ where }: any) =>
+      findFirst: async ({ where }: { where: { applicationId: string; id: string } }) =>
         Array.from(applicationFieldsTable.values()).find(
           (f) => f.id === where.id && f.applicationId === where.applicationId
         ) || null,
     },
     application: {
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: { scholarshipId: string; userId: string } }) => {
         return (
           Array.from(applicationsTable.values()).find(
             (a) => a.userId === where.userId && a.scholarshipId === where.scholarshipId
           ) || null
         );
       },
-      findUnique: async ({ where, include }: any) => {
+      findUnique: async ({ where, include }: { where: { id: string }; include?: DB.Prisma.ApplicationInclude }) => {
         const record = applicationsTable.get(where.id);
         if (!record) return null;
-        const res: any = { ...record };
+        const res: Fixture.Application = { ...record };
         if (include?.scholarship) {
-          res.scholarship = scholarshipsTable.get(record.scholarshipId) || null;
+          res.scholarship = scholarshipsTable.get(required(record.scholarshipId)) || null;
         }
         if (include?.fields) {
           res.fields = Array.from(applicationFieldsTable.values()).filter(
@@ -54,12 +57,12 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
         if (include?.fieldMappings) {
           res.fieldMappings = Array.from(fieldMappingsTable.values())
             .filter((m) => m.applicationId === record.id)
-            .map((m) => ({ ...m, field: applicationFieldsTable.get(m.fieldId) || null }));
+            .map((m) => ({ ...m, field: applicationFieldsTable.get(required(m.fieldId)) || null }));
         }
         if (include?.missingInformation) {
           res.missingInformation = Array.from(missingInfoTable.values())
             .filter((mi) => mi.applicationId === record.id)
-            .map((mi) => ({ ...mi, field: mi.fieldId ? applicationFieldsTable.get(mi.fieldId) : null }));
+            .map((mi) => ({ ...mi, field: mi.fieldId ? applicationFieldsTable.get(required(mi.fieldId)) : null }));
         }
         if (include?.applicationDocuments) {
           res.applicationDocuments = Array.from(applicationDocumentsTable.values()).filter(
@@ -73,12 +76,12 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
         }
         return res;
       },
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: { userId: string } }) => {
         return Array.from(applicationsTable.values())
           .filter((a) => a.userId === where.userId)
           .map((a) => ({
             ...a,
-            scholarship: scholarshipsTable.get(a.scholarshipId) || null,
+            scholarship: scholarshipsTable.get(required(a.scholarshipId)) || null,
             missingInformation: Array.from(missingInfoTable.values()).filter(
               (m) => m.applicationId === a.id && !m.isResolved
             ),
@@ -89,7 +92,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
             },
           }));
       },
-      create: async ({ data, include }: any) => {
+      create: async ({ data, include }: { data: Partial<DB.Application>; include?: DB.Prisma.ApplicationInclude }) => {
         const id = randomUUID();
         const record = {
           id,
@@ -102,36 +105,36 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
           updatedAt: new Date(),
         };
         applicationsTable.set(id, record);
-        const res: any = { ...record };
+        const res: Fixture.Application = { ...record };
         if (include?.scholarship) {
-          res.scholarship = scholarshipsTable.get(record.scholarshipId) || null;
+          res.scholarship = scholarshipsTable.get(required(record.scholarshipId)) || null;
         }
         return res;
       },
-      update: async ({ where, data, include }: any) => {
+      update: async ({ where, data, include }: { where: { id: string }; data: Partial<DB.Application>; include?: DB.Prisma.ApplicationInclude }) => {
         const existing = applicationsTable.get(where.id);
         if (!existing) throw new Error('Application not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
         applicationsTable.set(where.id, updated);
-        const res: any = { ...updated };
+        const res: Fixture.Application = { ...updated };
         if (include?.scholarship) {
-          res.scholarship = scholarshipsTable.get(updated.scholarshipId) || null;
+          res.scholarship = scholarshipsTable.get(required(updated.scholarshipId)) || null;
         }
         return res;
       },
     },
     fieldMapping: {
-      findFirst: async ({ where }: any) =>
+      findFirst: async ({ where }: { where: { applicationId: string; fieldId: string } }) =>
         Array.from(fieldMappingsTable.values()).find(
           (m) => m.applicationId === where.applicationId && m.fieldId === where.fieldId
         ) || null,
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<DB.FieldMapping> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         fieldMappingsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.FieldMapping> }) => {
         const existing = fieldMappingsTable.get(where.id);
         const updated = { ...existing, ...data, updatedAt: new Date() };
         fieldMappingsTable.set(where.id, updated);
@@ -139,14 +142,14 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
       },
     },
     missingInformation: {
-      findUnique: async ({ where }: any) => missingInfoTable.get(where.id) || null,
-      update: async ({ where, data }: any) => {
+      findUnique: async ({ where }: { where: { id: string } }) => missingInfoTable.get(where.id) || null,
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.MissingInformation> }) => {
         const existing = missingInfoTable.get(where.id);
         const updated = { ...existing, ...data, updatedAt: new Date() };
         missingInfoTable.set(where.id, updated);
         return updated;
       },
-      updateMany: async ({ where, data }: any) => {
+      updateMany: async ({ where, data }: { where: { applicationId: string; fieldId: string }; data: Partial<DB.MissingInformation> }) => {
         let count = 0;
         for (const [id, m] of missingInfoTable.entries()) {
           if (m.applicationId === where.applicationId && (!where.fieldId || m.fieldId === where.fieldId)) {
@@ -156,7 +159,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
         }
         return { count };
       },
-      count: async ({ where }: any) =>
+      count: async ({ where }: { where: { applicationId: string; isResolved: boolean } }) =>
         Array.from(missingInfoTable.values()).filter(
           (m) =>
             m.applicationId === where.applicationId &&
@@ -164,13 +167,13 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
         ).length,
     },
     automationJob: {
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<DB.AutomationJob> }) => {
         const id = randomUUID();
         const record = { id, ...data, errorLog: null, createdAt: new Date(), updatedAt: new Date() };
         automationJobsTable.set(id, record);
         return record;
       },
-      findFirst: async ({ where }: any) =>
+      findFirst: async ({ where }: { where: { applicationId: string; type: string } }) =>
         Array.from(automationJobsTable.values()).find(
           (j) => j.applicationId === where.applicationId && j.type === where.type
         ) || null,
@@ -179,7 +182,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
 
   beforeAll(async () => {
     app = await buildApp();
-    app.prisma = mockPrisma as any;
+    app.prisma = mockPrisma as unknown as DB.PrismaClient;
     await app.ready();
 
     studentToken = app.jwt.sign({
@@ -239,8 +242,8 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
       status: 'PREPARING',
       summary: { completionPercentage: 0, totalFieldsCount: 0, canAuthorizeSubmission: false },
     });
-    applicationsTable.get(applicationId).status = 'DRAFT';
-    automationJobsTable.get(jobId).status = 'COMPLETED';
+    required(applicationsTable.get(applicationId)).status = 'DRAFT';
+    required(automationJobsTable.get(jobId)).status = 'COMPLETED';
 
     // Seed extracted fields + 1 unresolved essay prompt
     const field1Id = randomUUID();
@@ -253,7 +256,6 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
       fieldType: 'TEXT',
       isRequired: true,
       pageNumber: 1,
-      sectionName: 'Personal Information',
     });
     applicationFieldsTable.set(field2Id, {
       id: field2Id,
@@ -263,7 +265,6 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
       fieldType: 'TEXTAREA',
       isRequired: true,
       pageNumber: 1,
-      sectionName: 'Essays',
     });
     fieldMappingsTable.set(randomUUID(), {
       id: randomUUID(),
@@ -324,7 +325,7 @@ describe('API Full Application Lifecycle E2E Integration (TASK-031)', () => {
     expect(unapprovedSubmit.statusCode).toBe(403);
 
     const previewJobId = randomUUID();
-    applicationsTable.get(applicationId).automationJobs = [{
+    required(applicationsTable.get(applicationId)).automationJobs = [{
       id: previewJobId, type: 'FILL_FORM', status: 'COMPLETED', createdAt: new Date(),
       browserSessions: [{ lastScreenshotUrl: `previews/${studentUserId}/${applicationId}/${previewJobId}-${'a'.repeat(64)}.jpg` }],
     }];

@@ -1,3 +1,4 @@
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, vi, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -8,8 +9,8 @@ describe('Authentication Module (POST /auth/register, /login, /refresh, /me)', (
   let app: FastifyInstance;
 
   // In-memory mock database for isolated test execution
-  const usersTable = new Map<string, any>();
-  const profilesTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const profilesTable = new Map<string, Partial<DB.UserProfile>>();
 
   const mockPrisma = {
     user: {
@@ -28,7 +29,7 @@ describe('Authentication Module (POST /auth/register, /login, /refresh, /me)', (
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = {
           id,
@@ -41,7 +42,7 @@ describe('Authentication Module (POST /auth/register, /login, /refresh, /me)', (
       },
     },
     userProfile: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = randomUUID();
         const profile = {
           id,
@@ -53,7 +54,7 @@ describe('Authentication Module (POST /auth/register, /login, /refresh, /me)', (
         return profile;
       },
     },
-    $transaction: async (callback: any) => {
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => {
       return callback(mockPrisma);
     },
     $disconnect: async () => {},

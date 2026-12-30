@@ -105,8 +105,8 @@ async function race(a: Action, b: Action, expected: string[]) {
     // Do not commit until the observer sees the precise lock dependency.
     const timeout = Date.now() + 5000;
     while (true) {
-      const [row] = await observer.$queryRaw<{ blocked: boolean }[]>
-        `SELECT ${leader}::int = ANY(pg_blocking_pids(${waiter}::int)) AS blocked`;
+      const [row] = await observer.$queryRaw<{ blocked: boolean }[]>`
+        SELECT ${leader}::int = ANY(pg_blocking_pids(${waiter}::int)) AS blocked`;
       if (row.blocked) break;
       assert.ok(Date.now() < timeout, 'Expected a blocked second connection');
       await delay(10);

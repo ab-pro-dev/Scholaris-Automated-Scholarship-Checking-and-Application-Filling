@@ -1,3 +1,4 @@
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -9,15 +10,15 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
   let app: FastifyInstance;
 
   // In-memory mock tables
-  const usersTable = new Map<string, any>();
-  const userProfilesTable = new Map<string, any>();
-  const educationRecordsTable = new Map<string, any>();
-  const languageSkillsTable = new Map<string, any>();
-  const achievementsTable = new Map<string, any>();
-  const experiencesTable = new Map<string, any>();
-  const scholarshipsTable = new Map<string, any>();
-  const requirementsTable = new Map<string, any>();
-  const eligibilityResultsTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const userProfilesTable = new Map<string, Partial<DB.UserProfile>>();
+  const educationRecordsTable = new Map<string, Partial<DB.EducationRecord>>();
+  const languageSkillsTable = new Map<string, Partial<DB.LanguageSkill>>();
+  const achievementsTable = new Map<string, Partial<DB.Achievement>>();
+  const experiencesTable = new Map<string, Partial<DB.Experience>>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const requirementsTable = new Map<string, Partial<DB.EligibilityRequirement>>();
+  const eligibilityResultsTable = new Map<string, Partial<DB.EligibilityResult>>();
 
   const mockPrisma = {
     user: {
@@ -28,7 +29,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         usersTable.set(id, user);
@@ -39,13 +40,13 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
       findUnique: async ({ where }: { where: { userId: string } }) => {
         return userProfilesTable.get(where.userId) || null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = data.id || randomUUID();
         const record = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         userProfilesTable.set(data.userId, record);
         return record;
       },
-      update: async ({ where, data }: { where: { userId: string }; data: any }) => {
+      update: async ({ where, data }: { where: { userId: string }; data: Partial<DB.UserProfile> }) => {
         const existing = userProfilesTable.get(where.userId) || {};
         const record = { ...existing, ...data, updatedAt: new Date() };
         userProfilesTable.set(where.userId, record);
@@ -58,7 +59,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
           (e) => e.userId === where.userId
         );
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.EducationRecord> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         educationRecordsTable.set(id, record);
@@ -71,7 +72,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
           (l) => l.userId === where.userId
         );
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.LanguageSkill> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         languageSkillsTable.set(id, record);
@@ -84,7 +85,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
           (a) => a.userId === where.userId
         );
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.Achievement> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date() };
         achievementsTable.set(id, record);
@@ -97,7 +98,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
           (e) => e.userId === where.userId
         );
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.Experience> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date() };
         experiencesTable.set(id, record);
@@ -113,7 +114,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         );
         return { ...found, requirements };
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.Scholarship> }) => {
         const id = randomUUID();
         const record = {
           id,
@@ -127,7 +128,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
       },
     },
     eligibilityRequirement: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.EligibilityRequirement> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date() };
         requirementsTable.set(id, record);
@@ -140,11 +141,11 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
       },
     },
     eligibilityResult: {
-      findUnique: async ({ where }: any) => {
+      findUnique: async ({ where }: { where: { userId_scholarshipId: { userId: string; scholarshipId: string } } }) => {
         const key = `${where.userId_scholarshipId.userId}_${where.userId_scholarshipId.scholarshipId}`;
         return eligibilityResultsTable.get(key) || null;
       },
-      upsert: async ({ where, create, update }: any) => {
+      upsert: async ({ where, create, update }: { where: { userId_scholarshipId: { userId: string; scholarshipId: string } }; create: Partial<DB.EligibilityResult>; update: Partial<DB.EligibilityResult> }) => {
         const key = `${where.userId_scholarshipId.userId}_${where.userId_scholarshipId.scholarshipId}`;
         const existing = eligibilityResultsTable.get(key);
         if (existing) {
@@ -166,7 +167,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         return created;
       },
     },
-    $transaction: async (callback: any) => callback(mockPrisma),
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => callback(mockPrisma),
     $disconnect: async () => {},
   } as unknown as PrismaClient;
 
@@ -251,8 +252,8 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         title: 'Master in AI International Fellowship',
         providerName: 'Global AI Trust',
         websiteUrl: 'https://ai-fellowship.edu/apply',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 99,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 99,
       },
     });
 
@@ -349,6 +350,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
     await mockPrisma.userProfile.create({
       data: {
         userId: lowGpaUser.id,
+        residenceCountry: 'Ghana', city: 'Accra',
         firstName: 'Marcus',
         lastName: 'Bell',
         fullName: 'Marcus Bell',
@@ -374,7 +376,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         title: 'High Distinction Fellowship',
         providerName: 'Excellence Fund',
         websiteUrl: 'https://excellence-fund.org/apply',
-        verificationStatus: 'OFFICIAL',
+        verificationStatus: 'VERIFIED',
       },
     });
 
@@ -413,6 +415,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
     await mockPrisma.userProfile.create({
       data: {
         userId: matureUser.id,
+        residenceCountry: 'Canada', city: 'Ottawa',
         firstName: 'Alan',
         lastName: 'Turing',
         fullName: 'Alan Turing',
@@ -426,7 +429,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         title: 'Youth Leadership Award 2026',
         providerName: 'Youth Foundation',
         websiteUrl: 'https://youth-award.org/apply',
-        verificationStatus: 'OFFICIAL',
+        verificationStatus: 'VERIFIED',
       },
     });
 
@@ -462,6 +465,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
     await mockPrisma.userProfile.create({
       data: {
         userId: incompleteUser.id,
+        residenceCountry: 'Nigeria', city: 'Abuja',
         firstName: 'Sam',
         lastName: 'New',
         fullName: 'Sam New',
@@ -474,7 +478,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         title: 'Comprehensive Merit Grant',
         providerName: 'Global Foundation',
         websiteUrl: 'https://global-foundation.org/grant',
-        verificationStatus: 'OFFICIAL',
+        verificationStatus: 'VERIFIED',
       },
     });
 
@@ -514,7 +518,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         providerName: 'Fraud Syndicate',
         websiteUrl: 'https://fraud-wire-grant.biz',
         verificationStatus: 'SUSPICIOUS',
-        authenticityScore: 8,
+        verificationScore: 8,
       },
     });
 
@@ -531,8 +535,8 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         title: 'Oxford Clarendon Fund',
         providerName: 'University of Oxford',
         websiteUrl: 'https://www.ox.ac.uk/clarendon',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 100,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 100,
       },
     });
 
@@ -569,8 +573,8 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         title: 'Stanford Graduate Fellowship',
         providerName: 'Stanford University',
         websiteUrl: 'https://vpge.stanford.edu/fellowships-funding/sgf',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 98,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 98,
       },
     });
 
@@ -615,7 +619,7 @@ describe('Eligibility Matching & Scoring Service (TASK-019)', () => {
         title: 'Unchecked MIT Award',
         providerName: 'MIT',
         websiteUrl: 'https://mit.edu/awards',
-        verificationStatus: 'OFFICIAL',
+        verificationStatus: 'VERIFIED',
       },
     });
 

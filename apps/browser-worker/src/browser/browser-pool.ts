@@ -78,8 +78,8 @@ export class BrowserPool {
     const cleanup = async () => {
       try {
         await context.close();
-      } catch (err: any) {
-        console.warn(`Context cleanup warning: ${err.message}`);
+      } catch (err) {
+        console.warn(`Context cleanup warning: ${err instanceof Error ? err.message : 'Unknown error'}`);
       }
     };
 

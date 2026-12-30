@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { AIProviderType } from '@scholaris/types';
 import { BaseAIProvider } from './providers/base.provider.js';
 import { GeminiProvider } from './providers/gemini.provider.js';
 import { OpenRouterProvider } from './providers/openrouter.provider.js';

@@ -95,7 +95,7 @@ describe('E2E Browser Automation Lifecycle on Mock Scholarship Portal (TASK-031)
       await session.page.setContent(MOCK_PORTAL_HTML);
 
       // 1. Detect all multi-type form controls
-      const detector = new FormDetectorService({} as any);
+      const detector = new FormDetectorService();
       const detection = await detector.detectFormFields(session.page, {
         currentPageNumber: 1,
         waitForSelectors: false,
@@ -150,7 +150,7 @@ describe('E2E Browser Automation Lifecycle on Mock Scholarship Portal (TASK-031)
 
       const uploadedFileName = await session.page.$eval(
         '#transcript_pdf',
-        (el: any) => el.files?.[0]?.name || ''
+        (el: HTMLInputElement) => el.files?.[0]?.name || ''
       );
       expect(uploadedFileName).toBe('official-transcript.pdf');
 

@@ -1,3 +1,6 @@
+import { required } from './support/records.js';
+import type * as Fixture from './support/records.js';
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -6,26 +9,25 @@ import { buildApp } from '../src/app.js';
 describe('Student Application Tracking Dashboard Endpoint (TASK-029)', () => {
   let app: FastifyInstance;
 
-  const scholarshipsTable = new Map<string, any>();
-  const applicationsTable = new Map<string, any>();
-  const missingInfoTable = new Map<string, any>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const applicationsTable = new Map<string, Fixture.Application & { id: string; scholarshipId: string; updatedAt: Date }>();
+  const missingInfoTable = new Map<string, Partial<DB.MissingInformation>>();
   const fieldsCountMap = new Map<string, number>();
   const mappingsCountMap = new Map<string, number>();
 
   const studentUserId = randomUUID();
   const otherUserId = randomUUID();
   let studentToken = '';
-  let otherToken = '';
 
   const mockPrisma = {
     $disconnect: async () => {},
     application: {
-      findMany: async ({ where }: any) => {
+      findMany: async ({ where }: { where: { userId: string } }) => {
         return Array.from(applicationsTable.values())
           .filter((a) => a.userId === where.userId)
           .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
           .map((a) => {
-            const scholarship = scholarshipsTable.get(a.scholarshipId) || null;
+            const scholarship = scholarshipsTable.get(required(a.scholarshipId)) || null;
             const unresolved = Array.from(missingInfoTable.values()).filter(
               (m) => m.applicationId === a.id && m.isResolved === false
             );
@@ -50,11 +52,10 @@ describe('Student Application Tracking Dashboard Endpoint (TASK-029)', () => {
 
   beforeAll(async () => {
     app = await buildApp();
-    app.prisma = mockPrisma as any;
+    app.prisma = mockPrisma as unknown as DB.PrismaClient;
     await app.ready();
 
     studentToken = app.jwt.sign({ sub: studentUserId, email: 'student@scholaris.test', role: 'STUDENT' });
-    otherToken = app.jwt.sign({ sub: otherUserId, email: 'other@scholaris.test', role: 'STUDENT' });
   });
 
   afterAll(async () => {
@@ -153,8 +154,8 @@ describe('Student Application Tracking Dashboard Endpoint (TASK-029)', () => {
     expect(body.data).toHaveLength(2);
 
     // Ordered by updatedAt desc -> app2 first, app1 second
-    const submittedItem = body.data.find((d: any) => d.id === app2);
-    const inProgressItem = body.data.find((d: any) => d.id === app1);
+    const submittedItem = body.data.find((d: { id: string }) => d.id === app2);
+    const inProgressItem = body.data.find((d: { id: string }) => d.id === app1);
 
     expect(submittedItem.completionPercentage).toBe(100);
     expect(submittedItem.unresolvedMissingCount).toBe(0);
@@ -165,6 +166,6 @@ describe('Student Application Tracking Dashboard Endpoint (TASK-029)', () => {
     expect(inProgressItem.scholarship.fundingType).toBe('FULL');
 
     // Tenant isolation: otherUser's app must not appear
-    expect(body.data.some((d: any) => d.id === appOther)).toBe(false);
+    expect(body.data.some((d: { id: string }) => d.id === appOther)).toBe(false);
   });
 });

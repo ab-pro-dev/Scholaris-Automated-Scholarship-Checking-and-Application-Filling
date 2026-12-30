@@ -1,3 +1,6 @@
+import { required } from './support/records.js';
+import type * as Fixture from './support/records.js';
+import type * as DB from '@scholaris/database';
 import { verificationCases } from './verification-cases.js';
 import { selectVerificationEvidence } from '../src/modules/scholarships/verification-evidence.js';
 import { supportedFunding } from '../src/modules/scholarships/verification-funding.js';
@@ -53,10 +56,10 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database
-  const usersTable = new Map<string, any>();
-  const scholarshipsTable = new Map<string, any>();
-  const scholarshipSourcesTable = new Map<string, any>();
-  const aiRequestsTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const scholarshipsTable = new Map<string, Fixture.Scholarship>();
+  const scholarshipSourcesTable = new Map<string, Partial<DB.ScholarshipSource>>();
+  const aiRequestsTable = new Map<string, Partial<DB.AIRequest>>();
 
   const mockPrisma = {
     user: {
@@ -67,7 +70,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         usersTable.set(id, user);
@@ -75,14 +78,14 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       },
     },
     userProfile: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = randomUUID();
         const profile = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         return profile;
       },
     },
     scholarship: {
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: { websiteUrl: string } }) => {
         const items = Array.from(scholarshipsTable.values());
         if (where.websiteUrl) {
           const found = items.find((s) => s.websiteUrl === where.websiteUrl);
@@ -102,7 +105,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
         );
         return { ...found, sources };
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Fixture.ScholarshipInput }) => {
         const id = randomUUID();
         const { sources, ...rest } = data;
         const record = {
@@ -110,7 +113,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
           ...rest,
           createdAt: new Date(),
           updatedAt: new Date(),
-          sources: [],
+          sources: [] as Partial<DB.ScholarshipSource>[],
         };
         if (sources?.create) {
           const sourceId = randomUUID();
@@ -126,7 +129,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
         scholarshipsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Scholarship> }) => {
         const existing = scholarshipsTable.get(where.id);
         if (!existing) throw new Error('Scholarship not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -135,13 +138,13 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       },
     },
     scholarshipSource: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.ScholarshipSource> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date() };
         scholarshipSourcesTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.ScholarshipSource> }) => {
         const existing = scholarshipSourcesTable.get(where.id);
         if (!existing) throw new Error('Source not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -150,14 +153,14 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       },
     },
     aIRequest: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.AIRequest> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date() };
         aiRequestsTable.set(id, record);
         return record;
       },
     },
-    $transaction: async (callback: any) => callback(mockPrisma),
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => callback(mockPrisma),
     $disconnect: async () => {},
   } as unknown as PrismaClient;
 
@@ -227,11 +230,11 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       const id = randomUUID();
       scholarshipsTable.set(id, { id, websiteUrl: url, title: 'Student award', providerName: host });
       const report = await new ScholarshipVerificationService(mockPrisma, audit, fetcher).verifyScholarship(id);
-      const source = [...scholarshipSourcesTable.values()].find(row => row.scholarshipId === id);
+      const source = required([...scholarshipSourcesTable.values()].find(row => row.scholarshipId === id));
       expect(source, fixture.name).toMatchObject({
         sourceDomain: finalHost, scamFlagsDetected: report.scamFlags, evidenceNotes: report.evidenceNotes,
       });
-      expect(scholarshipsTable.get(id).verificationStatus).toBe(report.status);
+      expect(required(scholarshipsTable.get(id)).verificationStatus).toBe(report.status);
       expect(result.canApply).toBe(result.status !== 'SUSPICIOUS');
       expect(report.isEligibleForAutoFill).toBe(report.status !== 'SUSPICIOUS');
       if (fixture.flag) {
@@ -274,9 +277,9 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       }));
       const audit = new AIAuditService(mockPrisma, new AIService({}, provider));
       await new ScholarshipVerificationService(mockPrisma, audit, fetcher).verifyScholarship(id, randomUUID());
-      const saved = scholarshipsTable.get(id);
+      const saved = required(scholarshipsTable.get(id));
       expect(saved.deadline).toEqual(accepted ? new Date('2096-06-15T00:00:00Z') : previous);
-      const source = [...scholarshipSourcesTable.values()].find(row => row.scholarshipId === id);
+      const source = required([...scholarshipSourcesTable.values()].find(row => row.scholarshipId === id));
       if (!accepted) {
         expect(saved.verificationSummary).not.toContain('2096');
         expect(source.evidenceNotes).not.toContain('2096');
@@ -332,12 +335,12 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       }));
       const report = await new ScholarshipVerificationService(mockPrisma, new AIAuditService(mockPrisma, ai), fetcher)
         .verifyScholarship(id);
-      const saved = scholarshipsTable.get(id);
-      const source = [...scholarshipSourcesTable.values()].find(row => row.scholarshipId === id);
+      const saved = required(scholarshipsTable.get(id));
+      const source = required([...scholarshipSourcesTable.values()].find(row => row.scholarshipId === id));
       expect(saved.fundingType).toBe(supported ? 'FULL' : 'PARTIAL');
       for (const text of [result.summary, report.summary, report.evidenceNotes, saved.verificationSummary, source.evidenceNotes]) {
         expect(text).not.toMatch(/9000|stipend|travel/i);
-        expect(/fully funded/i.test(text)).toBe(supported);
+        expect(/fully funded/i.test(required(text))).toBe(supported);
       }
     });
 
@@ -401,7 +404,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       const audit = new AIAuditService(mockPrisma, new AIService({}, provider));
       const verifier = new ScholarshipVerificationService(mockPrisma, audit, new MockVerificationFetcher());
       await expect(verifier.verifyScholarship(id)).rejects.toMatchObject({ name: 'AISchemaValidationError' });
-      expect(scholarshipsTable.get(id).verificationStatus).toBe('UNCERTAIN');
+      expect(required(scholarshipsTable.get(id)).verificationStatus).toBe('UNCERTAIN');
       expect([...scholarshipSourcesTable.values()].some(row => row.scholarshipId === id)).toBe(false);
       const prompt = generate.mock.calls[0][0].prompt;
       for (const key of Object.keys(scholarshipVerificationOutputSchema.shape)) {
@@ -497,7 +500,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
       const report = await new ScholarshipVerificationService(mockPrisma, audit, fetcher).verifyScholarship(id);
       expect(report.status).toBe('UNCERTAIN');
       expect(report.institutionMatch).toBe(false);
-      expect(scholarshipsTable.get(id).verificationStatus).toBe('UNCERTAIN');
+      expect(required(scholarshipsTable.get(id)).verificationStatus).toBe('UNCERTAIN');
       expect(execute).not.toHaveBeenCalled();
     });
 
@@ -598,8 +601,8 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
     const customAiAuditService = new AIAuditService(mockPrisma, customAiService);
     const customFetcher = new MockVerificationFetcher();
 
-    (app as any).aiAuditService = customAiAuditService;
-    (app as any).scholarshipFetcherService = customFetcher;
+    app.aiAuditService = customAiAuditService;
+    app.scholarshipFetcherService = customFetcher;
 
     // Register test student
     const userRes = await app.inject({
@@ -917,8 +920,8 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
     });
 
     it('flags a page with upfront fee text as SUSPICIOUS and blocks applying', async () => {
-      const prevFetcher = (app as any).scholarshipFetcherService;
-      (app as any).scholarshipFetcherService = new (class extends ScholarshipFetcherService {
+      const prevFetcher = app.scholarshipFetcherService;
+      app.scholarshipFetcherService = new (class extends ScholarshipFetcherService {
         async fetchSafeContent(targetUrl: string): Promise<FetchedWebContent> {
           return {
             html: '<html><body>Pay an application fee via wire transfer</body></html>',
@@ -939,7 +942,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
         },
       });
 
-      (app as any).scholarshipFetcherService = prevFetcher;
+      app.scholarshipFetcherService = prevFetcher;
 
       expect(res.statusCode).toBe(200);
       const body = JSON.parse(res.body);
@@ -949,8 +952,8 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
     });
 
     it('blocks localhost SSRF targets cleanly on the public endpoint', async () => {
-      const prevFetcher = (app as any).scholarshipFetcherService;
-      (app as any).scholarshipFetcherService = new ScholarshipFetcherService();
+      const prevFetcher = app.scholarshipFetcherService;
+      app.scholarshipFetcherService = new ScholarshipFetcherService();
 
       const res = await app.inject({
         method: 'POST',
@@ -960,7 +963,7 @@ describe('AI Authenticity Verification Engine (TASK-016)', () => {
         },
       });
 
-      (app as any).scholarshipFetcherService = prevFetcher;
+      app.scholarshipFetcherService = prevFetcher;
       expect(res.statusCode).toBe(400);
     });
   });

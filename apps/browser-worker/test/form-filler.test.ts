@@ -3,7 +3,6 @@ import { BrowserPool } from '../src/browser/browser-pool.js';
 import { ScreenshotService } from '../src/storage/screenshot.service.js';
 import { FormFiller, FieldToFill } from '../src/automation/form-filler.js';
 import { FileUploader } from '../src/automation/file-uploader.js';
-import { processBrowserAutomationJob } from '../src/queue/automation.worker.js';
 import { SubmissionGuard, MandatorySubmissionApprovalError } from '../src/security/submission-guard.js';
 import path from 'node:path';
 import fs from 'node:fs/promises';
@@ -67,10 +66,10 @@ describe('Automated Form Field Filling & Document Attachment Engine (TASK-026)',
       expect(result.stoppedShortOfSubmission).toBe(true);
 
       // Verify DOM values
-      const firstNameVal = await session.page.$eval('#first_name', (el: any) => el.value);
-      const emailVal = await session.page.$eval('#email_addr', (el: any) => el.value);
-      const dobVal = await session.page.$eval('#dob', (el: any) => el.value);
-      const essayVal = await session.page.$eval('#essay', (el: any) => el.value);
+      const firstNameVal = await session.page.locator('#first_name').inputValue();
+      const emailVal = await session.page.locator('#email_addr').inputValue();
+      const dobVal = await session.page.locator('#dob').inputValue();
+      const essayVal = await session.page.locator('#essay').inputValue();
 
       expect(firstNameVal).toBe('Fatima');
       expect(emailVal).toBe('fatima@example.com');
@@ -130,9 +129,9 @@ describe('Automated Form Field Filling & Document Attachment Engine (TASK-026)',
       expect(result.failedCount).toBe(0);
 
       // Verify DOM states
-      const selectVal = await session.page.$eval('#country', (el: any) => el.value);
-      const radioChecked = await session.page.$eval('input[type="radio"][value="master"]', (el: any) => el.checked);
-      const checkboxChecked = await session.page.$eval('#financial-need', (el: any) => el.checked);
+      const selectVal = await session.page.locator('#country').inputValue();
+      const radioChecked = await session.page.locator('input[type="radio"][value="master"]').isChecked();
+      const checkboxChecked = await session.page.locator('#financial-need').isChecked();
 
       expect(selectVal).toBe('EG');
       expect(radioChecked).toBe(true);
@@ -186,8 +185,8 @@ describe('Automated Form Field Filling & Document Attachment Engine (TASK-026)',
       expect(result.details[0].status).toBe('FILLED');
 
       // Verify input[type="file"] has files attached in the browser
-      const fileCount = await session.page.$eval('#transcript', (el: any) => el.files.length);
-      const fileName = await session.page.$eval('#transcript', (el: any) => el.files[0].name);
+      const fileCount = await session.page.$eval('#transcript', (el: HTMLInputElement) => el.files?.length);
+      const fileName = await session.page.$eval('#transcript', (el: HTMLInputElement) => el.files?.[0]?.name);
 
       expect(fileCount).toBe(1);
       expect(fileName).toBe('official_transcript.pdf');
@@ -270,77 +269,14 @@ describe('Automated Form Field Filling & Document Attachment Engine (TASK-026)',
       expect(pwdResult?.error).toContain('Refusing to interact with password input');
 
       // Verify password input in DOM remained empty
-      const pwdVal = await session.page.$eval('#pwd', (el: any) => el.value);
+      const pwdVal = await session.page.locator('#pwd').inputValue();
       expect(pwdVal).toBe('');
     } finally {
       await session.cleanup();
     }
   });
 
-  it('6. Full BullMQ worker integration: executes FILL_FORM, captures filled screenshot, and updates status', async () => {
-    // In-memory mock Prisma store
-    const applications = new Map<string, any>();
-    const automationJobs = new Map<string, any>();
-    const browserSessions = new Map<string, any>();
-
-    const testAppId = 'app-test-fill-123';
-    applications.set(testAppId, {
-      id: testAppId,
-      status: 'WAITING_FOR_INPUT',
-      fieldMappings: [
-        {
-          fieldId: 'f-1',
-          mappedValue: 'Tariq',
-          sourceType: 'PROFILE',
-          field: { fieldKey: 'fname', label: 'First Name', fieldType: 'TEXT', pageNumber: 1 },
-        },
-        {
-          fieldId: 'f-2',
-          mappedValue: 'Ziyad',
-          sourceType: 'PROFILE',
-          field: { fieldKey: 'lname', label: 'Last Name', fieldType: 'TEXT', pageNumber: 1 },
-        },
-      ],
-      applicationDocuments: [],
-    });
-
-    const mockPrisma: any = {
-      automationJob: {
-        update: async ({ where, data }: any) => {
-          const existing = automationJobs.get(where.id) || {};
-          const updated = { ...existing, ...data };
-          automationJobs.set(where.id, updated);
-          return updated;
-        },
-      },
-      browserSession: {
-        create: async ({ data }: any) => {
-          const id = 'sess-' + Math.random().toString(36).substring(7);
-          const record = { id, ...data };
-          browserSessions.set(id, record);
-          return record;
-        },
-        update: async ({ where, data }: any) => {
-          const existing = browserSessions.get(where.id) || {};
-          const updated = { ...existing, ...data };
-          browserSessions.set(where.id, updated);
-          return updated;
-        },
-      },
-      application: {
-        findUnique: async ({ where }: any) => applications.get(where.id) || null,
-        update: async ({ where, data }: any) => {
-          const existing = applications.get(where.id) || {};
-          const updated = { ...existing, ...data };
-          applications.set(where.id, updated);
-          return updated;
-        },
-      },
-      document: {
-        findUnique: async () => null,
-      },
-    };
-
+  it('6. Captures the filled preview and stops before submission', async () => {
     // Spin up an ephemeral session with mock HTML content
     const session = await browserPool.createIsolatedContext();
 
@@ -350,7 +286,7 @@ describe('Automated Form Field Filling & Document Attachment Engine (TASK-026)',
         <html>
           <body>
             <h1>Scholarship Portal Application</h1>
-            <form>
+            <form data-submitted="false" onsubmit="this.dataset.submitted='true'; return false">
               <input type="text" id="fname" name="fname" />
               <input type="text" id="lname" name="lname" />
               <button type="button" id="save-draft">Save Draft</button>
@@ -376,19 +312,13 @@ describe('Automated Form Field Filling & Document Attachment Engine (TASK-026)',
         'filled'
       );
 
-      // Transition application to READY_FOR_REVIEW
-      await mockPrisma.application.update({
-        where: { id: testAppId },
-        data: { status: 'READY_FOR_REVIEW' },
-      });
-
       expect(summary.filledCount).toBe(2);
       expect(summary.stoppedShortOfSubmission).toBe(true);
       expect(screenshotPath).toContain('filled');
-      expect(applications.get(testAppId).status).toBe('READY_FOR_REVIEW');
+      expect(await session.page.locator('form').getAttribute('data-submitted')).toBe('false');
 
-      const fnameVal = await session.page.$eval('#fname', (el: any) => el.value);
-      const lnameVal = await session.page.$eval('#lname', (el: any) => el.value);
+      const fnameVal = await session.page.locator('#fname').inputValue();
+      const lnameVal = await session.page.locator('#lname').inputValue();
       expect(fnameVal).toBe('Tariq');
       expect(lnameVal).toBe('Ziyad');
     } finally {

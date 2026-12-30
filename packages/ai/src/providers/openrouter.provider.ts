@@ -113,7 +113,7 @@ export class OpenRouterProvider extends BaseAIProvider {
       }
 
       return { rawText: choice.message.content, ...usage };
-    } catch (err: any) {
+    } catch (err) {
       if (err instanceof AIProviderError) {
         throw err;
       }

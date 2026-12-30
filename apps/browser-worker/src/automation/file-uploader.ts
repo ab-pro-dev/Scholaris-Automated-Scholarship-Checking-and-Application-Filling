@@ -167,11 +167,11 @@ export class FileUploader {
         success: true,
         selectorUsed: matchedSelector,
       };
-    } catch (err: any) {
+    } catch (err) {
       return {
         success: false,
         selectorUsed: matchedSelector,
-        error: `Failed to attach file to input '${matchedSelector}': ${err.message}`,
+        error: `Failed to attach file to input '${matchedSelector}': ${err instanceof Error ? err.message : 'Unknown error'}`,
       };
     }
   }

@@ -1,3 +1,6 @@
+import { required } from './support/records.js';
+import type * as DB from '@scholaris/database';
+import type * as Fixture from './support/records.js';
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -11,10 +14,10 @@ import { AIService } from '@scholaris/ai';
 describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
   let app: FastifyInstance;
 
-  const documentsTable = new Map<string, any>();
-  const applicationsTable = new Map<string, any>();
-  const scholarshipsTable = new Map<string, any>();
-  const educationTable = new Map<string, any>();
+  const documentsTable = new Map<string, Partial<DB.Document>>();
+  const applicationsTable = new Map<string, Fixture.Application>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const educationTable = new Map<string, Partial<DB.EducationRecord>>();
 
   const victimUserId = randomUUID();
   const attackerUserId = randomUUID();
@@ -24,20 +27,20 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
   const mockPrisma = {
     $disconnect: async () => {},
     document: {
-      findFirst: async ({ where }: any) =>
+      findFirst: async ({ where }: { where: { id: string; userId: string } }) =>
         Array.from(documentsTable.values()).find(
           (d) => d.id === where.id && (!where.userId || d.userId === where.userId)
         ) || null,
-      findUnique: async ({ where }: any) => documentsTable.get(where.id) || null,
+      findUnique: async ({ where }: { where: { id: string } }) => documentsTable.get(where.id) || null,
       findMany: async () => [],
-      delete: async ({ where }: any) => documentsTable.delete(where.id),
+      delete: async ({ where }: { where: { id: string } }) => documentsTable.delete(where.id),
     },
     application: {
-      findUnique: async ({ where, include }: any) => {
+      findUnique: async ({ where, include }: { where: { id: string }; include?: DB.Prisma.ApplicationInclude }) => {
         const rec = applicationsTable.get(where.id);
         if (!rec) return null;
-        const res: any = { ...rec };
-        if (include?.scholarship) res.scholarship = scholarshipsTable.get(rec.scholarshipId) || null;
+        const res: Fixture.Application = { ...rec };
+        if (include?.scholarship) res.scholarship = scholarshipsTable.get(required(rec.scholarshipId)) || null;
         if (include?.fields) res.fields = [];
         if (include?.fieldMappings) res.fieldMappings = [];
         if (include?.missingInformation) res.missingInformation = [];
@@ -47,22 +50,22 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
       },
     },
     educationRecord: {
-      findFirst: async ({ where }: any) =>
+      findFirst: async ({ where }: { where: { id: string; userId: string } }) =>
         Array.from(educationTable.values()).find(
           (e) => e.id === where.id && (!where.userId || e.userId === where.userId)
         ) || null,
-      findUnique: async ({ where }: any) => educationTable.get(where.id) || null,
+      findUnique: async ({ where }: { where: { id: string } }) => educationTable.get(where.id) || null,
       findMany: async () => [],
-      delete: async ({ where }: any) => educationTable.delete(where.id),
+      delete: async ({ where }: { where: { id: string } }) => educationTable.delete(where.id),
     },
     scholarship: {
-      findUnique: async ({ where }: any) => scholarshipsTable.get(where.id) || null,
+      findUnique: async ({ where }: { where: { id: string } }) => scholarshipsTable.get(where.id) || null,
     },
   };
 
   beforeAll(async () => {
     app = await buildApp();
-    app.prisma = mockPrisma as any;
+    app.prisma = mockPrisma as unknown as DB.PrismaClient;
     await app.ready();
 
     victimToken = app.jwt.sign({ sub: victimUserId, email: 'victim@scholaris.test', role: 'STUDENT' });
@@ -224,9 +227,9 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
     const auditRows: unknown[] = [];
     const service = new AIService({ geminiApiKey: 'fixture-primary', openRouterApiKey: 'fixture-fallback' });
 
-    const auditPrisma: any = {
+    const auditPrisma = {
       aIRequest: { create: async ({ data }: { data: unknown }) => auditRows.push(data) },
-      $transaction: async (fn: any) => fn(auditPrisma),
+      $transaction: async <T>(fn: (tx: DB.PrismaClient) => Promise<T>) => fn(auditPrisma),
       application: {
         findUnique: async () => ({
           id: applicationId,
@@ -252,7 +255,7 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
             },
           ],
         }),
-        update: async ({ data }: any) => data,
+        update: async ({ data }: { data: Partial<DB.Application> }) => data,
       },
       userProfile: {
         findUnique: async () => ({
@@ -292,17 +295,17 @@ describe('Security & Privacy Audit Penetration Suite (TASK-032)', () => {
         findMany: async () => [],
         findFirst: async () => null,
         deleteMany: async () => ({ count: 0 }),
-        create: async ({ data }: any) => ({ id: randomUUID(), ...data }),
-        update: async ({ data }: any) => data,
+        create: async ({ data }: { data: Partial<DB.FieldMapping> }) => ({ id: randomUUID(), ...data }),
+        update: async ({ data }: { data: Partial<DB.FieldMapping> }) => data,
         createMany: async () => ({ count: 1 }),
       },
       missingInformation: {
         findMany: async () => [],
         deleteMany: async () => ({ count: 0 }),
-        create: async ({ data }: any) => ({ id: randomUUID(), ...data }),
+        create: async ({ data }: { data: Partial<DB.MissingInformation> }) => ({ id: randomUUID(), ...data }),
         createMany: async () => ({ count: 1 }),
       },
-    };
+    } as unknown as DB.PrismaClient;
 
     // Capture serialized HTTP bodies, not the pre-anonymization service inputs.
     const audit = new AIAuditService(auditPrisma, service);

@@ -1,7 +1,6 @@
 import { Page } from 'playwright';
 import { PrismaClient, FieldType } from '@scholaris/database';
 import {
-  extractFormFieldsFromDOM,
   ExtractedDOMField,
   ExtractedDOMFormSummary,
 } from './dom-extractor.js';
@@ -71,7 +70,7 @@ export class FormDetectorService {
                 const text = clean(explicitLabel.textContent);
                 if (text) return text.replace(/\*$/, '').trim();
               }
-            } catch {}
+            } catch { /* Fall back to the enclosing label. */ }
           }
 
           const parentLabel = el.closest('label');
@@ -132,7 +131,7 @@ export class FormDetectorService {
           )
         );
 
-        const fields: any[] = [];
+        const fields: ExtractedDOMField[] = [];
         const processedRadioGroups = new Set<string>();
 
         for (const el of elements) {
@@ -141,7 +140,7 @@ export class FormDetectorService {
           const id = el.id || '';
           const name = el.getAttribute('name') || '';
 
-          let fieldType = 'TEXT';
+          let fieldType: FieldType = 'TEXT';
           let options: string[] | null = null;
 
           if (tagName === 'textarea') {
@@ -281,8 +280,8 @@ export class FormDetectorService {
                   applicationId,
                   fieldKey: field.fieldKey,
                   label: field.label,
-                  fieldType: field.fieldType as FieldType,
-                  options: field.options as any,
+                  fieldType: field.fieldType,
+                  options: field.options ?? undefined,
                   isRequired: field.isRequired,
                   pageNumber: field.pageNumber,
                 },

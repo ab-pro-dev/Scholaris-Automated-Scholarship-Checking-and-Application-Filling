@@ -59,7 +59,7 @@ export function getAutomationQueue(): Queue<AutomationJobData> {
   if (!automationQueue) {
     const connection = getRedisConnection();
     automationQueue = new Queue<AutomationJobData>(BROWSER_AUTOMATION_QUEUE_NAME, {
-      connection: connection as any,
+      connection,
       defaultJobOptions: {
         attempts: 2,
         backoff: {

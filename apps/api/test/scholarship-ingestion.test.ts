@@ -1,3 +1,5 @@
+import type * as Fixture from './support/records.js';
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -19,10 +21,10 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database
-  const usersTable = new Map<string, any>();
-  const profilesTable = new Map<string, any>();
-  const scholarshipsTable = new Map<string, any>();
-  const scholarshipSourcesTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const profilesTable = new Map<string, Partial<DB.UserProfile>>();
+  const scholarshipsTable = new Map<string, Fixture.Scholarship>();
+  const scholarshipSourcesTable = new Map<string, Partial<DB.ScholarshipSource>>();
 
   const mockPrisma = {
     user: {
@@ -33,7 +35,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         usersTable.set(id, user);
@@ -41,7 +43,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
       },
     },
     userProfile: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = randomUUID();
         const profile = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         profilesTable.set(data.userId, profile);
@@ -49,7 +51,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
       },
     },
     scholarship: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Fixture.ScholarshipInput }) => {
         const id = randomUUID();
         const { sources, ...rest } = data;
         const record = {
@@ -57,7 +59,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
           ...rest,
           createdAt: new Date(),
           updatedAt: new Date(),
-          sources: [],
+          sources: [] as Partial<DB.ScholarshipSource>[],
           requirements: [],
         };
 
@@ -77,7 +79,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
         scholarshipsTable.set(id, record);
         return record;
       },
-      findFirst: async ({ where }: any) => {
+      findFirst: async ({ where }: { where: { websiteUrl: string } }) => {
         const items = Array.from(scholarshipsTable.values());
         if (where.websiteUrl) {
           const found = items.find((s) => s.websiteUrl === where.websiteUrl);
@@ -97,7 +99,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
         );
         return { ...found, sources, requirements: found.requirements || [] };
       },
-      findMany: async ({ where, skip = 0, take = 50 }: any = {}) => {
+      findMany: async ({ where, skip = 0, take = 50 }: { where?: { verificationStatus?: string }; skip?: number; take?: number } = {}) => {
         let results = Array.from(scholarshipsTable.values());
         if (where?.verificationStatus) {
           results = results.filter((s) => s.verificationStatus === where.verificationStatus);
@@ -109,7 +111,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
           return { ...s, sources, requirements: s.requirements || [] };
         });
       },
-      count: async ({ where }: any = {}) => {
+      count: async ({ where }: { where?: { verificationStatus?: string } } = {}) => {
         let results = Array.from(scholarshipsTable.values());
         if (where?.verificationStatus) {
           results = results.filter((s) => s.verificationStatus === where.verificationStatus);
@@ -118,7 +120,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
       },
     },
     scholarshipSource: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.ScholarshipSource> }) => {
         const id = randomUUID();
         const record = {
           id,
@@ -129,7 +131,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
         return record;
       },
     },
-    $transaction: async (callback: any) => callback(mockPrisma),
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => callback(mockPrisma),
     $disconnect: async () => {},
   } as unknown as PrismaClient;
 
@@ -163,7 +165,7 @@ describe('Scholarship Ingestion & SSRF Protection (TASK-015)', () => {
   beforeAll(async () => {
     app = await buildApp();
     app.prisma = mockPrisma;
-    (app as any).scholarshipFetcherService = new MockScholarshipFetcher();
+    app.scholarshipFetcherService = new MockScholarshipFetcher();
 
     // Create a student user for authenticated tests
     const userRes = await app.inject({

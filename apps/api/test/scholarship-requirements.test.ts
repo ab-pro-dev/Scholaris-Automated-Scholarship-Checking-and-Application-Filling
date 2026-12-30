@@ -1,3 +1,5 @@
+import { required } from './support/records.js';
+import type * as DB from '@scholaris/database';
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
 import { FastifyInstance } from 'fastify';
 import { randomUUID } from 'crypto';
@@ -44,10 +46,10 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
   let app: FastifyInstance;
 
   // In-memory mock database
-  const usersTable = new Map<string, any>();
-  const scholarshipsTable = new Map<string, any>();
-  const requirementsTable = new Map<string, any>();
-  const aiRequestsTable = new Map<string, any>();
+  const usersTable = new Map<string, Partial<DB.User> & { id: string }>();
+  const scholarshipsTable = new Map<string, Partial<DB.Scholarship>>();
+  const requirementsTable = new Map<string, Partial<DB.EligibilityRequirement>>();
+  const aiRequestsTable = new Map<string, Partial<DB.AIRequest>>();
 
   const mockPrisma = {
     user: {
@@ -58,7 +60,7 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         }
         return null;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.User> }) => {
         const id = randomUUID();
         const user = { id, ...data, createdAt: new Date(), updatedAt: new Date() };
         usersTable.set(id, user);
@@ -66,7 +68,7 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
       },
     },
     userProfile: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.UserProfile> & { userId: string } }) => {
         const id = randomUUID();
         return { id, ...data, createdAt: new Date(), updatedAt: new Date() };
       },
@@ -80,7 +82,7 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         );
         return { ...found, requirements };
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.Scholarship> }) => {
         const id = randomUUID();
         const record = {
           id,
@@ -92,7 +94,7 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         scholarshipsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: { where: { id: string }; data: any }) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<DB.Scholarship> }) => {
         const existing = scholarshipsTable.get(where.id);
         if (!existing) throw new Error('Scholarship not found');
         const updated = { ...existing, ...data, updatedAt: new Date() };
@@ -104,8 +106,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
       findUnique: async ({ where }: { where: { id: string } }) => {
         return requirementsTable.get(where.id) || null;
       },
-      findMany: async ({ where, orderBy }: { where: { scholarshipId: string }; orderBy?: any }) => {
-        let items = Array.from(requirementsTable.values()).filter(
+      findMany: async ({ where, orderBy }: { where: { scholarshipId: string }; orderBy?: { category?: string; isMandatory?: string } }) => {
+        const items = Array.from(requirementsTable.values()).filter(
           (r) => r.scholarshipId === where.scholarshipId
         );
         if (orderBy) {
@@ -113,12 +115,12 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
             if (a.isMandatory !== b.isMandatory) {
               return a.isMandatory ? -1 : 1;
             }
-            return a.category.localeCompare(b.category);
+            return required(a.category).localeCompare(required(b.category));
           });
         }
         return items;
       },
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.EligibilityRequirement> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date() };
         requirementsTable.set(id, record);
@@ -141,14 +143,14 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
       },
     },
     aIRequest: {
-      create: async ({ data }: { data: any }) => {
+      create: async ({ data }: { data: Partial<DB.AIRequest> }) => {
         const id = randomUUID();
         const record = { id, ...data, createdAt: new Date() };
         aiRequestsTable.set(id, record);
         return record;
       },
     },
-    $transaction: async (callback: any) => callback(mockPrisma),
+    $transaction: async <T>(callback: (tx: DB.PrismaClient) => Promise<T>) => callback(mockPrisma),
     $disconnect: async () => {},
   } as unknown as PrismaClient;
 
@@ -184,8 +186,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
       customFetcher
     );
 
-    (app as any).aiAuditService = customAiAuditService;
-    (app as any).scholarshipFetcherService = customFetcher;
+    app.aiAuditService = customAiAuditService;
+    app.scholarshipFetcherService = customFetcher;
 
     // Register test student
     const userRes = await app.inject({
@@ -213,8 +215,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         title: 'Gates Cambridge Scholarship 2026',
         providerName: 'Gates Cambridge Trust',
         websiteUrl: 'https://www.gatescambridge.org/apply/eligibility/',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 98,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 98,
         verificationSummary: 'Prestigious postgraduate scholarship at Cambridge University.',
       },
     });
@@ -281,20 +283,20 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
     expect(result.requirements).toHaveLength(6);
 
     // Verify GPA requirement normalization
-    const gpaReq = result.requirements.find((r) => r.category === 'GPA');
+    const gpaReq = required(result.requirements.find((r) => r.category === 'GPA'));
     expect(gpaReq).toBeDefined();
     expect(gpaReq.operator).toBe('GTE');
     expect(gpaReq.requiredValue).toBe('3.7');
     expect(gpaReq.isMandatory).toBe(true);
 
     // Verify Degree Level requirement
-    const degreeReq = result.requirements.find((r) => r.category === 'DEGREE_LEVEL');
+    const degreeReq = required(result.requirements.find((r) => r.category === 'DEGREE_LEVEL'));
     expect(degreeReq).toBeDefined();
     expect(degreeReq.operator).toBe('EQ');
     expect(degreeReq.requiredValue).toBe('POSTGRADUATE');
 
     // Verify Preferred (Non-Mandatory) Age Requirement
-    const ageReq = result.requirements.find((r) => r.category === 'AGE');
+    const ageReq = required(result.requirements.find((r) => r.category === 'AGE'));
     expect(ageReq).toBeDefined();
     expect(ageReq.isMandatory).toBe(false);
     expect(ageReq.operator).toBe('LTE');
@@ -311,7 +313,7 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         providerName: 'Phishing Org',
         websiteUrl: 'https://fake-scam-grants.biz/win',
         verificationStatus: 'SUSPICIOUS',
-        authenticityScore: 10,
+        verificationScore: 10,
         verificationSummary: 'Flagged as phishing scam: requires upfront payment fee.',
       },
     });
@@ -329,8 +331,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         title: 'DAAD Helmut-Schmidt-Programme',
         providerName: 'DAAD Germany',
         websiteUrl: 'https://www.daad.de/en/study-and-research-in-germany/scholarships/helmut-schmidt/',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 99,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 99,
         verificationSummary: 'Official German Academic Exchange Service scholarship for developing nations.',
       },
     });
@@ -390,7 +392,7 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         providerName: 'Scam Network',
         websiteUrl: 'https://scam-prize-win.top/claim',
         verificationStatus: 'SUSPICIOUS',
-        authenticityScore: 12,
+        verificationScore: 12,
         verificationSummary: 'Flagged scam requesting banking info.',
       },
     });
@@ -414,8 +416,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         title: 'Rhodes Trust Scholarship 2026',
         providerName: 'Rhodes Trust Oxford',
         websiteUrl: 'https://www.rhodeshouse.ox.ac.uk/scholarships/the-rhodes-scholarship/',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 99,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 99,
       },
     });
 
@@ -469,8 +471,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         title: 'ETH Zurich Excellence Scholarship',
         providerName: 'ETH Zurich',
         websiteUrl: 'https://ethz.ch/en/studies/financial/excellence-scholarships.html',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 95,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 95,
       },
     });
 
@@ -504,8 +506,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         title: 'Stanford Knight-Hennessy',
         providerName: 'Stanford University',
         websiteUrl: 'https://knight-hennessy.stanford.edu/',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 97,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 97,
       },
     });
 
@@ -531,8 +533,8 @@ describe('Scholarship Requirement Extraction Engine (TASK-018)', () => {
         title: 'Chevening Scholarship 2026',
         providerName: 'FCDO Chevening UK',
         websiteUrl: 'https://www.chevening.org/scholarships/',
-        verificationStatus: 'OFFICIAL',
-        authenticityScore: 98,
+        verificationStatus: 'VERIFIED',
+        verificationScore: 98,
       },
     });
 

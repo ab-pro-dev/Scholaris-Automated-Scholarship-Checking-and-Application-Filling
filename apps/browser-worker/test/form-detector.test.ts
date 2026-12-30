@@ -1,3 +1,4 @@
+import type { AutomationJob, BrowserSession, ApplicationField, ApplicationStatus } from '@scholaris/database';
 import { fixturePage } from './fixture-page.js';
 import { describe, it, expect, afterAll } from 'vitest';
 import { BrowserPool } from '../src/browser/browser-pool.js';
@@ -14,34 +15,37 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
   const screenshotService = new ScreenshotService(testScreenshotsDir);
 
   // In-memory mock Prisma store
-  const applicationFieldsTable: any[] = [];
-  const automationJobsTable = new Map<string, any>();
-  const browserSessionsTable = new Map<string, any>();
+  const applicationFieldsTable: Partial<ApplicationField>[] = [];
+  const automationJobsTable = new Map<string, Partial<AutomationJob>>();
+  const browserSessionsTable = new Map<string, Partial<BrowserSession>>();
 
-  const mockPrisma = {
-    $transaction: async (fn: any) => {
-      const txMock = {
-        applicationField: {
-          deleteMany: async ({ where }: any) => {
-            const initialLen = applicationFieldsTable.length;
-            const remaining = applicationFieldsTable.filter((f) => f.applicationId !== where.applicationId);
-            applicationFieldsTable.length = 0;
-            applicationFieldsTable.push(...remaining);
-            return { count: initialLen - remaining.length };
-          },
-          create: async ({ data }: any) => {
-            const record = { id: `field-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ...data };
-            applicationFieldsTable.push(record);
-            return record;
-          },
-        },
-      };
-      return fn(txMock);
+  const txMock = {
+    applicationField: {
+      deleteMany: async ({ where }: { where: { applicationId: string } }) => {
+        const initialLen = applicationFieldsTable.length;
+        const remaining = applicationFieldsTable.filter((f) => f.applicationId !== where.applicationId);
+        applicationFieldsTable.length = 0;
+        applicationFieldsTable.push(...remaining);
+        return { count: initialLen - remaining.length };
+      },
+      create: async ({ data }: { data: Partial<ApplicationField> }) => {
+        const record = { id: `field-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, ...data };
+        applicationFieldsTable.push(record);
+        return record;
+      },
     },
+  };
+  type ExtractionUpdate = {
+    status: ApplicationStatus;
+    fields: { createMany: { data: Partial<ApplicationField>[] } };
+    automationJobs: { update: { where: { id: string }; data: Partial<AutomationJob> } };
+  };
+  const mockPrisma = {
+    $transaction: async <T>(fn: (tx: typeof txMock) => Promise<T>) => fn(txMock),
     application: {
       findUnique: async () => ({ scholarship: { websiteUrl: 'https://93.184.216.34/fixture', verificationStatus: 'VERIFIED' } }),
       updateMany: async () => ({ count: 1 }),
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: ExtractionUpdate }) => {
         for (const field of data.fields.createMany.data) {
           applicationFieldsTable.push({ ...field, applicationId: where.id });
         }
@@ -52,7 +56,7 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
     },
     automationJob: {
       updateMany: async () => ({ count: 1 }),
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<AutomationJob> }) => {
         const existing = automationJobsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
         automationJobsTable.set(where.id, updated);
@@ -60,13 +64,13 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
       },
     },
     browserSession: {
-      create: async ({ data }: any) => {
+      create: async ({ data }: { data: Partial<BrowserSession> }) => {
         const id = 'sess-' + Math.random().toString(36).substring(7);
         const record = { id, ...data, createdAt: new Date() };
         browserSessionsTable.set(id, record);
         return record;
       },
-      update: async ({ where, data }: any) => {
+      update: async ({ where, data }: { where: { id: string }; data: Partial<BrowserSession> }) => {
         const existing = browserSessionsTable.get(where.id) || {};
         const updated = { ...existing, ...data };
         browserSessionsTable.set(where.id, updated);
@@ -77,9 +81,7 @@ describe('FormDetectorService & DOM Analysis Engine (TASK-022)', () => {
 
   afterAll(async () => {
     await browserPool.close();
-    try {
-      await fs.rm(testScreenshotsDir, { recursive: true, force: true });
-    } catch {}
+    await fs.rm(testScreenshotsDir, { recursive: true, force: true });
   });
 
   it('accurately identifies input elements, classifies field types, and resolves semantic labels', async () => {

@@ -46,7 +46,7 @@ export function getAutomationQueue(): Queue<AutomationJobPayload> {
   if (!automationQueue) {
     const connection = getRedisConnection();
     automationQueue = new Queue<AutomationJobPayload>(BROWSER_AUTOMATION_QUEUE_NAME, {
-      connection: connection as any,
+      connection,
       defaultJobOptions: {
         attempts: 2,
         backoff: {
@@ -87,9 +87,9 @@ export async function enqueueAutomationJob(
       await queue.add(name, data);
     }
     return true;
-  } catch (err: any) {
+  } catch (err) {
     console.warn(
-      `Unable to enqueue BullMQ browser automation job (Redis unavailable): ${err.message}`
+      `Unable to enqueue BullMQ browser automation job (Redis unavailable): ${err instanceof Error ? err.message : 'Unknown error'}`
     );
     return false;
   }

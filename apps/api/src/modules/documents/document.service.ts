@@ -1,5 +1,5 @@
 import { randomUUID } from 'crypto';
-import { PrismaClient } from '@scholaris/database';
+import { type Document, PrismaClient } from '@scholaris/database';
 import { DocumentDTO, DocumentCategory } from '@scholaris/types';
 import { NotFoundError, ForbiddenError } from '@scholaris/shared';
 import {
@@ -186,7 +186,7 @@ export class DocumentService {
     });
   }
 
-  private mapDocumentToDTO(doc: any): DocumentDTO {
+  private mapDocumentToDTO(doc: Document): DocumentDTO {
     return {
       id: doc.id,
       userId: doc.userId,

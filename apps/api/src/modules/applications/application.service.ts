@@ -16,7 +16,6 @@ import {
   UpdateMissingInfoInput,
   BulkUpdateMissingInfoInput,
   ApproveApplicationInput,
-  SubmitApplicationInput,
 } from '@scholaris/validation';
 import { enqueueAutomationJob } from '../automation/automation.queue.js';
 
@@ -267,7 +266,7 @@ export class ApplicationService {
       };
     });
 
-    const attachedDocuments: ReviewDocumentItem[] = (application.applicationDocuments || []).map((ad: any) => ({
+    const attachedDocuments: ReviewDocumentItem[] = (application.applicationDocuments || []).map((ad) => ({
       id: ad.document.id,
       name: ad.document.name,
       category: ad.document.category,
@@ -280,8 +279,8 @@ export class ApplicationService {
     }));
 
     const unresolvedMissingItems = application.missingInformation
-      .filter((m: any) => !m.isResolved)
-      .map((m: any) => ({
+      .filter((m) => !m.isResolved)
+      .map((m) => ({
         id: m.id,
         prompt: m.prompt,
         category: m.category,
@@ -290,7 +289,7 @@ export class ApplicationService {
       }));
 
     const filledCount = application.fieldMappings.filter(
-      (m: any) => m.mappedValue && m.mappedValue.trim().length > 0
+      (m) => m.mappedValue && m.mappedValue.trim().length > 0
     ).length;
 
     const { fill, key, stale, ready } = this.previewState(application);

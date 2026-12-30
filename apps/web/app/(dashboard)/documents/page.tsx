@@ -55,10 +55,12 @@ export default function DocumentVaultPage() {
     }
   }, []);
 
+  // Invalidate outstanding list responses on unmount and before file changes.
+  const invalidateRequests = useCallback(() => { version.current++; }, []);
   useEffect(() => {
     void load();
-    return () => { version.current++; };
-  }, [load]);
+    return invalidateRequests;
+  }, [load, invalidateRequests]);
 
   const disabled = !!busy || loading;
   // The list endpoint also sends extracted text. Limit background requests and
@@ -76,7 +78,7 @@ export default function DocumentVaultPage() {
   }, [files, disabled, loadError, load, processing]);
 
   function begin(operation: string) {
-    version.current++;
+    invalidateRequests();
     setBusy(operation);
     setError('');
     setNotice('');

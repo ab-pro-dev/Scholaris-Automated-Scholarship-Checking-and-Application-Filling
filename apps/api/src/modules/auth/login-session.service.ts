@@ -19,8 +19,8 @@ async function clock(tx: Tx) {
 
 async function lockOwner(tx: Tx, userId: string) {
   if (!id.safeParse(userId).success) throw deny();
-  const [user] = await tx.$queryRaw<{ sessionEpoch: bigint; disabledAt: Date | null }[]>
-    `SELECT "sessionEpoch", "disabledAt" FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
+  const [user] = await tx.$queryRaw<{ sessionEpoch: bigint; disabledAt: Date | null }[]>`
+    SELECT "sessionEpoch", "disabledAt" FROM users WHERE id = ${userId}::uuid FOR UPDATE`;
   if (!user || user.disabledAt) throw deny();
   return user.sessionEpoch;
 }
